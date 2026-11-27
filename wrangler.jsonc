@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "manzoor",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist/public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/media/*", "/health", "/health/"]
+  },
+  "vars": {
+    // Optional: set to your R2 custom public domain (e.g. "https://media.manzoor.com.bd")
+    // Leave empty to serve R2 objects via this Worker at /media/<key>.
+    "R2_PUBLIC_URL": "",
+    // Comma-separated allowed origins for cross-origin requests.
+    "ALLOWED_ORIGINS": "https://manzoor.manzoor-bd.workers.dev,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8787",
+    // Soft quota warning threshold in bytes (Cloudflare R2 Free Tier = 10 GB)
+    "R2_FREE_TIER_BYTES": "10737418240"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "manzoor-db",
+      // Replace with the UUID returned by: npx wrangler d1 create manzoor-db
+      "database_id": "aa850fd4-bd02-472b-bf02-5d6d6a12c1fd",
+      "migrations_dir": "cloudflare/migrations"
+    }
+  ],
+  // Enable R2 in Cloudflare Dashboard -> R2, create bucket "manzoor-media",
+  // then uncomment this block and run `npm run cf:r2:sync:remote` + `npm run cf:deploy`.
+  // "r2_buckets": [
+  //   {
+  //     "binding": "MEDIA_BUCKET",
+  //     "bucket_name": "manzoor-media"
+  //   }
+  // ]
+}

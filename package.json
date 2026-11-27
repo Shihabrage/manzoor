@@ -1,0 +1,36 @@
+{
+  "name": "manzoor-brand-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config vite.config.ts --host 0.0.0.0",
+    "build": "vite build --config vite.config.ts",
+    "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
+    "cf:d1:migrate:local": "wrangler d1 migrations apply manzoor-db --local",
+    "cf:d1:migrate:remote": "wrangler d1 migrations apply manzoor-db --remote",
+    "cf:r2:sync:local": "node scripts/upload-r2.mjs",
+    "cf:r2:sync:remote": "node scripts/upload-r2.mjs --remote",
+    "cf:dev": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
+    "cf:deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "lucide-react": "^0.503.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@tailwindcss/vite": "^4.1.5",
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.5",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.4",
+    "wrangler": "^4.169.0"
+  }
+}

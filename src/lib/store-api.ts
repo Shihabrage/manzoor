@@ -1,0 +1,397 @@
+export type BrandContent = {
+  key: string;
+  announcement: string;
+  bangla_tagline: string;
+  hero_eyebrow: string;
+  hero_title: string;
+  hero_accent: string;
+  hero_description: string;
+  hero_image: string;
+  hero_image_alt: string;
+  collection_eyebrow: string;
+  collection_heading: string;
+  collection_description: string;
+  story_eyebrow: string;
+  story_heading: string;
+  story_body: string;
+  story_image: string;
+  story_image_alt: string;
+  contact_heading: string;
+  contact_description: string;
+  contact_email: string;
+  contact_phone: string;
+  bkash_number: string;
+  whatsapp_number: string;
+  delivery_inside_dhaka: number;
+  delivery_outside_dhaka: number;
+  instagram_url: string;
+  facebook_url: string;
+  studio_address: string;
+  updated_at?: string;
+};
+
+export type Category = {
+  id: number;
+  slug: string;
+  number: string;
+  name: string;
+  note: string;
+  description: string;
+  image: string;
+  image_alt: string;
+  sort_order: number;
+  is_published: boolean;
+  product_count: number;
+};
+
+export type Product = {
+  id: number;
+  slug: string;
+  sku: string;
+  category_slug: string;
+  category_name: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  material: string;
+  dimensions: string;
+  price: number;
+  compare_at_price: number | null;
+  stock: number;
+  image: string;
+  image_alt: string;
+  gallery: string[];
+  is_featured: boolean;
+  is_published: boolean;
+  sort_order: number;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type ProductDetailResponse = {
+  product: Product;
+  category: Category | null;
+  related_products: Product[];
+};
+
+export type OrderItemInput = {
+  slug: string;
+  quantity: number;
+};
+
+export type CreateOrderPayload = {
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string;
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka';
+  shipping_address: string;
+  order_note?: string;
+  payment_method: 'cod' | 'bkash';
+  bkash_sender?: string;
+  bkash_trx_id?: string;
+  items: OrderItemInput[];
+};
+
+export type OrderItem = {
+  id?: number;
+  product_slug: string;
+  product_name: string;
+  product_image: string;
+  category_slug?: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+};
+
+export type OrderRecord = {
+  id: number;
+  order_number: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email?: string;
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka';
+  shipping_address: string;
+  order_note?: string;
+  payment_method: 'cod' | 'bkash';
+  bkash_number?: string;
+  bkash_sender: string;
+  bkash_trx_id: string;
+  payment_status: 'unpaid' | 'pending_verification' | 'verified' | 'refunded';
+  status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+  subtotal: number;
+  delivery_charge: number;
+  total: number;
+  created_at?: string;
+  items: OrderItem[];
+};
+
+export type ChatMessage = {
+  id: number;
+  phone: string;
+  customer_name: string;
+  sender: 'customer' | 'admin';
+  message: string;
+  is_read_by_admin?: number;
+  created_at: string;
+};
+
+export type AdminChatThread = {
+  phone: string;
+  customer_name: string | null;
+  message_count: number;
+  unread_count: number;
+  last_at: string;
+  last_message: string;
+  last_sender: 'customer' | 'admin';
+};
+
+export type ContactInquiry = {
+  name: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  website: string;
+};
+
+export type AdminInquiryRecord = {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+  status: 'new' | 'in_progress' | 'resolved';
+  created_at: string;
+};
+
+export type AdminStats = {
+  revenue: {
+    total: number;
+    confirmed: number;
+    pending: number;
+    cod: number;
+    bkash: number;
+    average_order_value: number;
+  };
+  orders: {
+    total: number;
+    pending: number;
+    confirmed: number;
+    processing: number;
+    shipped: number;
+    delivered: number;
+    cancelled: number;
+    bkash_pending_verification: number;
+  };
+  catalog: {
+    total_categories: number;
+    total_products: number;
+    published_products: number;
+    low_stock_count: number;
+    out_of_stock_count: number;
+    total_inventory_units: number;
+  };
+  communications: {
+    unread_messages: number;
+    total_conversations: number;
+    new_inquiries: number;
+  };
+  product_sales: Array<{
+    product_slug: string;
+    product_name: string;
+    category_slug: string;
+    price: number;
+    stock: number;
+    units_sold: number;
+    revenue: number;
+  }>;
+  daily_sales: Array<{
+    day: string;
+    orders_count: number;
+    revenue: number;
+  }>;
+  recent_orders: Array<{
+    id: number;
+    order_number: string;
+    customer_name: string;
+    customer_phone: string;
+    payment_method: 'cod' | 'bkash';
+    bkash_trx_id: string;
+    payment_status: string;
+    status: string;
+    total: number;
+    created_at: string;
+  }>;
+};
+
+export const AVAILABLE_PRODUCT_IMAGES = [
+  '/images/products/hero-emerald-tote.webp',
+  '/images/products/bag-cognac-tote.webp',
+  '/images/products/bag-ivory-satchel.webp',
+  '/images/products/bag-espresso-clutch.webp',
+  '/images/products/jewelry-pearl-necklace.webp',
+  '/images/products/jewelry-gold-cuff.webp',
+  '/images/products/jewelry-pearl-earrings.webp',
+  '/images/products/scarf-jamdani-silk.webp',
+  '/images/products/scarf-emerald-shawl.webp',
+  '/images/products/scarf-champagne-stole.webp',
+  '/images/products/acc-leather-wallet.webp',
+  '/images/products/acc-eyewear-case.webp',
+];
+
+export const DEFAULT_BRAND_CONTENT: BrandContent = {
+  key: 'home',
+  announcement: 'Complimentary gift wrapping across Bangladesh · bKash & Cash on Delivery',
+  bangla_tagline: 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য',
+  hero_eyebrow: 'The MANZOOR collection · Dhaka',
+  hero_title: 'The art of carrying',
+  hero_accent: 'beautifully.',
+  hero_description: 'A considered collection of women’s handbags, fine jewelry, and heirloom textiles—shaped by quiet confidence and the artistry of Bangladesh.',
+  hero_image: '/images/products/hero-emerald-tote.webp',
+  hero_image_alt: 'Deep emerald structured calfskin leather handbag on travertine stone',
+  collection_eyebrow: 'Curated by category',
+  collection_heading: 'Shop the collection',
+  collection_description: 'Explore our four signature houses—each crafted for enduring elegance and everyday grace.',
+  story_eyebrow: 'Our point of view',
+  story_heading: 'Beautifully made. Unmistakably yours.',
+  story_body: 'MANZOOR is a study in considered design: expressive forms, tactile materials, and the small details that make a piece feel personal. Rooted in Bangladesh and open to the world, our philosophy is simple—choose with care, and keep what you love.',
+  story_image: '/images/products/scarf-jamdani-silk.webp',
+  story_image_alt: 'Handwoven deep wine and antique gold Jamdani silk scarf',
+  contact_heading: 'The finest details speak softly.',
+  contact_description: 'For bespoke enquiries, private appointments in Dhaka, or assistance with your order, our atelier team is here for you.',
+  contact_email: 'hello@manzoor.com.bd',
+  contact_phone: '01762049799',
+  bkash_number: '01762049799',
+  whatsapp_number: '01762049799',
+  delivery_inside_dhaka: 80,
+  delivery_outside_dhaka: 150,
+  instagram_url: 'https://instagram.com/manzoor.dhaka',
+  facebook_url: 'https://facebook.com/manzoor.dhaka',
+  studio_address: 'Banani, Dhaka 1213, Bangladesh',
+};
+
+const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
+const mediaBase = (import.meta.env.VITE_MEDIA_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function resolveMediaUrl(src: string): string {
+  if (!src) return src;
+  if (/^https?:\/\//i.test(src)) return src;
+  if (!mediaBase) return src;
+  if (src.startsWith('/media/')) return `${mediaBase}/${src.slice('/media/'.length)}`;
+  if (src.startsWith('/images/')) return `${mediaBase}${src}`;
+  return src;
+}
+
+export function formatBDT(amount: number): string {
+  return `৳${Math.round(amount).toLocaleString('en-IN')}`;
+}
+
+async function request<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(`${apiBase}${path}`, {
+      ...init,
+      signal: init?.signal ?? controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
+    });
+    if (!response.ok) {
+      let detail = `Request failed (${response.status}). Please try again.`;
+      try {
+        const body: unknown = await response.json();
+        if (typeof body === 'object' && body !== null && 'detail' in body && typeof body.detail === 'string') {
+          detail = body.detail;
+        } else if (typeof body === 'object' && body !== null) {
+          const messages = Object.values(body).flatMap((value) =>
+            Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [],
+          );
+          if (messages.length) detail = messages.join(' ');
+        }
+      } catch {
+        // fallback message
+      }
+      throw new Error(detail);
+    }
+    return response.json() as Promise<T>;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Request timed out. Please check your connection and try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Public API
+export const getBrandContent = () => request<BrandContent>('/brand/');
+export const getCategories = () => request<Category[]>('/categories/');
+export const getProducts = (params?: { category?: string; featured?: boolean; search?: string; sort?: string }) => {
+  const sp = new URLSearchParams();
+  if (params?.category) sp.set('category', params.category);
+  if (params?.featured) sp.set('featured', '1');
+  if (params?.search) sp.set('search', params.search);
+  if (params?.sort) sp.set('sort', params.sort);
+  const qs = sp.toString();
+  return request<Product[]>(`/products/${qs ? `?${qs}` : ''}`);
+};
+export const getProductDetail = (slug: string) => request<ProductDetailResponse>(`/products/${encodeURIComponent(slug)}/`);
+export const createOrder = (payload: CreateOrderPayload) =>
+  request<OrderRecord>('/orders/', { method: 'POST', body: JSON.stringify(payload) });
+export const getCustomerMessages = (phone: string) =>
+  request<{ phone: string; messages: ChatMessage[] }>(`/messages/?phone=${encodeURIComponent(phone)}`);
+export const sendCustomerMessage = (payload: { phone: string; customer_name?: string; message: string }) =>
+  request<ChatMessage>('/messages/', { method: 'POST', body: JSON.stringify(payload) });
+export const submitContactInquiry = (inquiry: ContactInquiry) =>
+  request<{ detail: string }>('/inquiries/', { method: 'POST', body: JSON.stringify(inquiry) });
+
+// Admin API
+export const verifyAdminToken = (token: string) => request<{ ok: boolean }>('/admin/auth/verify/', undefined, token);
+export const getAdminStats = (token: string) => request<AdminStats>('/admin/stats/', undefined, token);
+export const updateAdminBrand = (token: string, payload: Partial<BrandContent>) =>
+  request<BrandContent>('/admin/brand/', { method: 'PUT', body: JSON.stringify(payload) }, token);
+
+export const getAdminCategories = (token: string) => request<Category[]>('/admin/categories/', undefined, token);
+export const createAdminCategory = (token: string, payload: Partial<Category>) =>
+  request<Category>('/admin/categories/', { method: 'POST', body: JSON.stringify(payload) }, token);
+export const updateAdminCategory = (token: string, slug: string, payload: Partial<Category>) =>
+  request<Category>(`/admin/categories/${encodeURIComponent(slug)}/`, { method: 'PUT', body: JSON.stringify(payload) }, token);
+export const deleteAdminCategory = (token: string, slug: string) =>
+  request<{ detail: string }>(`/admin/categories/${encodeURIComponent(slug)}/`, { method: 'DELETE' }, token);
+
+export const getAdminProducts = (token: string) => request<Product[]>('/admin/products/', undefined, token);
+export const createAdminProduct = (token: string, payload: Partial<Product>) =>
+  request<Product>('/admin/products/', { method: 'POST', body: JSON.stringify(payload) }, token);
+export const updateAdminProduct = (token: string, slug: string, payload: Partial<Product>) =>
+  request<Product>(`/admin/products/${encodeURIComponent(slug)}/`, { method: 'PUT', body: JSON.stringify(payload) }, token);
+export const deleteAdminProduct = (token: string, slug: string) =>
+  request<{ detail: string }>(`/admin/products/${encodeURIComponent(slug)}/`, { method: 'DELETE' }, token);
+
+export const getAdminOrders = (token: string) => request<OrderRecord[]>('/admin/orders/', undefined, token);
+export const updateAdminOrder = (
+  token: string,
+  id: number,
+  payload: { status?: OrderRecord['status']; payment_status?: OrderRecord['payment_status'] },
+) => request<OrderRecord>(`/admin/orders/${id}/`, { method: 'PATCH', body: JSON.stringify(payload) }, token);
+
+export const getAdminMessageThreads = (token: string) => request<AdminChatThread[]>('/admin/messages/', undefined, token);
+export const getAdminThreadMessages = (token: string, phone: string) =>
+  request<{ phone: string; messages: ChatMessage[] }>(`/admin/messages/${encodeURIComponent(phone)}/`, undefined, token);
+export const sendAdminReply = (token: string, phone: string, message: string) =>
+  request<ChatMessage>('/admin/messages/reply/', { method: 'POST', body: JSON.stringify({ phone, message }) }, token);
+
+export const getAdminInquiries = (token: string) => request<AdminInquiryRecord[]>('/admin/inquiries/', undefined, token);
+export const updateAdminInquiry = (token: string, id: number, status: AdminInquiryRecord['status']) =>
+  request<AdminInquiryRecord>(`/admin/inquiries/${id}/`, { method: 'PATCH', body: JSON.stringify({ status }) }, token);
+
+export const uploadAdminMedia = (token: string, file: File) => {
+  const form = new FormData();
+  form.append('file', file);
+  return request<{ key: string; url: string; size: number }>('/admin/media/', { method: 'POST', body: form }, token);
+};

@@ -1,0 +1,1919 @@
+export interface Env {
+  DB: D1Database;
+  MEDIA_BUCKET?: R2Bucket;
+  ASSETS?: Fetcher;
+  R2_PUBLIC_URL?: string;
+  ALLOWED_ORIGINS?: string;
+  R2_FREE_TIER_BYTES?: string;
+  ADMIN_API_TOKEN?: string;
+}
+
+type BrandContentRow = {
+  key: string;
+  announcement: string;
+  bangla_tagline: string;
+  hero_eyebrow: string;
+  hero_title: string;
+  hero_accent: string;
+  hero_description: string;
+  hero_image: string;
+  hero_image_alt: string;
+  collection_eyebrow: string;
+  collection_heading: string;
+  collection_description: string;
+  story_eyebrow: string;
+  story_heading: string;
+  story_body: string;
+  story_image: string;
+  story_image_alt: string;
+  contact_heading: string;
+  contact_description: string;
+  contact_email: string;
+  contact_phone: string;
+  bkash_number: string;
+  whatsapp_number: string;
+  delivery_inside_dhaka: number;
+  delivery_outside_dhaka: number;
+  instagram_url: string;
+  facebook_url: string;
+  studio_address: string;
+  updated_at: string;
+};
+
+type CategoryRow = {
+  id: number;
+  slug: string;
+  number: string;
+  name: string;
+  note: string;
+  description: string;
+  image: string;
+  image_alt: string;
+  sort_order: number;
+  is_published: number;
+  product_count?: number;
+};
+
+type ProductRow = {
+  id: number;
+  slug: string;
+  sku: string;
+  category_slug: string;
+  category_name?: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  material: string;
+  dimensions: string;
+  price: number;
+  compare_at_price: number | null;
+  stock: number;
+  image: string;
+  image_alt: string;
+  gallery_json: string;
+  is_featured: number;
+  is_published: number;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type OrderRow = {
+  id: number;
+  order_number: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email: string;
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka';
+  shipping_address: string;
+  order_note: string;
+  payment_method: 'cod' | 'bkash';
+  bkash_sender: string;
+  bkash_trx_id: string;
+  payment_status: 'unpaid' | 'pending_verification' | 'verified' | 'refunded';
+  status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+  subtotal: number;
+  delivery_charge: number;
+  total: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type OrderItemRow = {
+  id: number;
+  order_id: number;
+  product_id: number | null;
+  product_slug: string;
+  product_name: string;
+  product_image: string;
+  category_slug: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+};
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const DEFAULT_R2_FREE_TIER_BYTES = 10 * 1024 * 1024 * 1024;
+const INQUIRY_LIMIT_PER_HOUR = 5;
+const MESSAGE_LIMIT_PER_HOUR = 40;
+const ORDER_LIMIT_PER_HOUR = 15;
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/svg+xml',
+  'image/gif',
+]);
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ORDER_STATUSES = new Set(['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled']);
+const PAYMENT_STATUSES = new Set(['unpaid', 'pending_verification', 'verified', 'refunded']);
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'DENY',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+function corsHeaders(request: Request, env: Env): Record<string, string> {
+  const configured = (env.ALLOWED_ORIGINS ?? '*').trim();
+  const origin = request.headers.get('Origin');
+  let allowOrigin = '';
+
+  if (configured === '*') {
+    allowOrigin = '*';
+  } else if (origin) {
+    const allowedList = configured
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (allowedList.includes(origin)) {
+      allowOrigin = origin;
+    }
+  }
+
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
+    'Access-Control-Max-Age': '86400',
+  };
+  if (allowOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowOrigin;
+    if (allowOrigin !== '*') {
+      headers['Vary'] = 'Origin';
+    }
+  }
+  return headers;
+}
+
+function jsonResponse(
+  data: unknown,
+  status: number,
+  request: Request,
+  env: Env,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...SECURITY_HEADERS,
+      ...corsHeaders(request, env),
+      ...extraHeaders,
+    },
+  });
+}
+
+function isValidImageReference(value: string): boolean {
+  if (!value || value.length > 500 || value.startsWith('//')) return false;
+  return value.startsWith('/images/') || value.startsWith('/media/') || value.startsWith('https://');
+}
+
+function sanitizeMediaKey(rawKey: string): string | null {
+  const cleaned = rawKey
+    .replace(/^\/+/, '')
+    .replace(/\\/g, '/')
+    .replace(/\.\.+/g, '')
+    .trim();
+
+  if (!cleaned || cleaned.length > 240) return null;
+  if (!/^[a-zA-Z0-9/_\-.]+$/.test(cleaned)) return null;
+  if (cleaned.startsWith('/') || cleaned.endsWith('/') || cleaned.includes('//')) return null;
+  return cleaned;
+}
+
+function normalizePhone(raw: string): string {
+  const digits = raw.replace(/[^\d+]/g, '').trim();
+  if (digits.startsWith('+880') && digits.length === 14) {
+    return `0${digits.slice(4)}`;
+  }
+  if (digits.startsWith('880') && digits.length === 13) {
+    return `0${digits.slice(3)}`;
+  }
+  return digits.replace(/\+/g, '');
+}
+
+function isValidPhone(normalized: string): boolean {
+  return /^\d{10,15}$/.test(normalized);
+}
+
+function buildPublicMediaUrl(key: string, env: Env): string {
+  const publicBase = (env.R2_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
+  if (publicBase) return `${publicBase}/${key}`;
+  return `/media/${key}`;
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function requireAdmin(request: Request, env: Env): Response | null {
+  const expected = (env.ADMIN_API_TOKEN ?? '').trim();
+  if (!expected) {
+    return jsonResponse(
+      { detail: 'Admin API is disabled. Set the ADMIN_API_TOKEN Worker secret to enable it.' },
+      503,
+      request,
+      env,
+    );
+  }
+  const authHeader = request.headers.get('Authorization') ?? '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token || !timingSafeEqual(token, expected)) {
+    return jsonResponse({ detail: 'Invalid admin token.' }, 401, request, env);
+  }
+  return null;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function checkRateLimit(request: Request, env: Env, bucket: string, limit: number): Promise<boolean> {
+  const clientIp =
+    request.headers.get('CF-Connecting-IP') ??
+    request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ??
+    'local-dev';
+  const ipHash = await sha256Hex(`${bucket}:${clientIp}`);
+  const windowStart = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+
+  await env.DB.prepare('DELETE FROM inquiry_rate_limits WHERE window_start < ?')
+    .bind(windowStart - 7_200_000)
+    .run();
+
+  const row = await env.DB.prepare(
+    `INSERT INTO inquiry_rate_limits (ip_hash, window_start, request_count)
+     VALUES (?, ?, 1)
+     ON CONFLICT(ip_hash, window_start)
+     DO UPDATE SET request_count = request_count + 1
+     RETURNING request_count`,
+  )
+    .bind(ipHash, windowStart)
+    .first<{ request_count: number }>();
+
+  return (row?.request_count ?? 1) <= limit;
+}
+
+function parseGallery(raw: string, fallback: string): string[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const valid = parsed.filter((item): item is string => typeof item === 'string' && isValidImageReference(item));
+      if (valid.length) return valid;
+    }
+  } catch {
+    // fallback below
+  }
+  return fallback ? [fallback] : [];
+}
+
+function formatProduct(row: ProductRow) {
+  return {
+    id: row.id,
+    slug: row.slug,
+    sku: row.sku,
+    category_slug: row.category_slug,
+    category_name: row.category_name ?? row.category_slug,
+    name: row.name,
+    subtitle: row.subtitle,
+    description: row.description,
+    material: row.material,
+    dimensions: row.dimensions,
+    price: row.price,
+    compare_at_price: row.compare_at_price,
+    stock: row.stock,
+    image: row.image,
+    image_alt: row.image_alt,
+    gallery: parseGallery(row.gallery_json, row.image),
+    is_featured: Boolean(row.is_featured),
+    is_published: Boolean(row.is_published),
+    sort_order: row.sort_order,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function formatCategory(row: CategoryRow) {
+  return {
+    id: row.id,
+    slug: row.slug,
+    number: row.number,
+    name: row.name,
+    note: row.note,
+    description: row.description,
+    image: row.image,
+    image_alt: row.image_alt,
+    sort_order: row.sort_order,
+    is_published: Boolean(row.is_published),
+    product_count: row.product_count ?? 0,
+  };
+}
+
+function generateOrderNumber(): string {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(now.getUTCDate()).padStart(2, '0');
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  const suffix = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase()
+    .slice(0, 5);
+  return `MNZ-${y}${m}${d}-${suffix}`;
+}
+
+function inferContentType(key: string): string {
+  const lower = key.toLowerCase();
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  return 'application/octet-stream';
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.includes('UNIQUE constraint failed') || msg.includes('SQLITE_CONSTRAINT');
+}
+
+// ---------- Public Handlers ----------
+
+async function handleHealth(request: Request, env: Env): Promise<Response> {
+  try {
+    await env.DB.prepare('SELECT 1 AS ok').first();
+    let storage = 'static-assets';
+    if (env.MEDIA_BUCKET) {
+      await env.MEDIA_BUCKET.list({ limit: 1 });
+      storage = 'r2';
+    }
+    return jsonResponse({ status: 'ok', database: 'd1', storage }, 200, request, env);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Service unavailable';
+    return jsonResponse({ status: 'unavailable', detail: message }, 503, request, env);
+  }
+}
+
+async function handleGetBrand(request: Request, env: Env): Promise<Response> {
+  const row = await env.DB.prepare(
+    `SELECT key, announcement, bangla_tagline, hero_eyebrow, hero_title, hero_accent,
+            hero_description, hero_image, hero_image_alt, collection_eyebrow,
+            collection_heading, collection_description, story_eyebrow, story_heading,
+            story_body, story_image, story_image_alt, contact_heading, contact_description,
+            contact_email, contact_phone, bkash_number, whatsapp_number,
+            delivery_inside_dhaka, delivery_outside_dhaka, instagram_url, facebook_url,
+            studio_address, updated_at
+     FROM brand_content
+     WHERE key = 'home'`,
+  ).first<BrandContentRow>();
+
+  if (!row) {
+    return jsonResponse({ detail: 'Brand content not found.' }, 404, request, env);
+  }
+  return jsonResponse(row, 200, request, env, {
+    'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+  });
+}
+
+async function handleGetCategories(request: Request, env: Env): Promise<Response> {
+  const result = await env.DB.prepare(
+    `SELECT c.id, c.slug, c.number, c.name, c.note, c.description, c.image, c.image_alt,
+            c.sort_order, c.is_published,
+            COUNT(CASE WHEN p.is_published = 1 THEN 1 END) AS product_count
+     FROM categories c
+     LEFT JOIN products p ON p.category_slug = c.slug
+     WHERE c.is_published = 1
+     GROUP BY c.id
+     ORDER BY c.sort_order ASC, c.id ASC`,
+  ).all<CategoryRow>();
+
+  return jsonResponse((result.results ?? []).map(formatCategory), 200, request, env, {
+    'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+  });
+}
+
+async function handleGetProducts(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const category = (url.searchParams.get('category') ?? '').trim().toLowerCase();
+  const featured = url.searchParams.get('featured');
+  const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
+  const sort = (url.searchParams.get('sort') ?? 'featured').trim();
+
+  const where: string[] = ['p.is_published = 1', 'c.is_published = 1'];
+  const binds: unknown[] = [];
+
+  if (category && category !== 'all') {
+    where.push('p.category_slug = ?');
+    binds.push(category);
+  }
+  if (featured === '1' || featured === 'true') {
+    where.push('p.is_featured = 1');
+  }
+  if (search) {
+    where.push('(LOWER(p.name) LIKE ? OR LOWER(p.subtitle) LIKE ? OR LOWER(p.description) LIKE ? OR LOWER(c.name) LIKE ?)');
+    const like = `%${search}%`;
+    binds.push(like, like, like, like);
+  }
+
+  let orderBy = 'p.is_featured DESC, p.sort_order ASC, p.id ASC';
+  if (sort === 'price_asc') orderBy = 'p.price ASC, p.id ASC';
+  else if (sort === 'price_desc') orderBy = 'p.price DESC, p.id ASC';
+  else if (sort === 'newest') orderBy = 'p.created_at DESC, p.id DESC';
+
+  const result = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE ${where.join(' AND ')}
+     ORDER BY ${orderBy}`,
+  )
+    .bind(...binds)
+    .all<ProductRow>();
+
+  return jsonResponse((result.results ?? []).map(formatProduct), 200, request, env, {
+    'Cache-Control': 'public, max-age=20, stale-while-revalidate=90',
+  });
+}
+
+async function handleGetProductDetail(request: Request, env: Env, slug: string): Promise<Response> {
+  const row = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE p.slug = ? AND p.is_published = 1 AND c.is_published = 1`,
+  )
+    .bind(slug)
+    .first<ProductRow>();
+
+  if (!row) {
+    return jsonResponse({ detail: 'Product not found.' }, 404, request, env);
+  }
+
+  const category = await env.DB.prepare('SELECT * FROM categories WHERE slug = ?')
+    .bind(row.category_slug)
+    .first<CategoryRow>();
+
+  const related = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE p.category_slug = ? AND p.slug != ? AND p.is_published = 1 AND c.is_published = 1
+     ORDER BY p.is_featured DESC, p.sort_order ASC, p.id ASC
+     LIMIT 4`,
+  )
+    .bind(row.category_slug, row.slug)
+    .all<ProductRow>();
+
+  let relatedRows = related.results ?? [];
+  if (relatedRows.length < 4) {
+    const extra = await env.DB.prepare(
+      `SELECT p.*, c.name AS category_name
+       FROM products p
+       JOIN categories c ON c.slug = p.category_slug
+       WHERE p.category_slug != ? AND p.slug != ? AND p.is_published = 1 AND c.is_published = 1
+       ORDER BY p.is_featured DESC, p.sort_order ASC
+       LIMIT ?`,
+    )
+      .bind(row.category_slug, row.slug, 4 - relatedRows.length)
+      .all<ProductRow>();
+    relatedRows = [...relatedRows, ...(extra.results ?? [])];
+  }
+
+  return jsonResponse(
+    {
+      product: formatProduct(row),
+      category: category ? formatCategory(category) : null,
+      related_products: relatedRows.map(formatProduct),
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'public, max-age=20, stale-while-revalidate=90' },
+  );
+}
+
+async function handleCreateOrder(request: Request, env: Env): Promise<Response> {
+  const allowed = await checkRateLimit(request, env, 'order', ORDER_LIMIT_PER_HOUR);
+  if (!allowed) {
+    return jsonResponse({ detail: 'Too many order attempts. Please try again later.' }, 429, request, env);
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  const customerName = typeof payload.customer_name === 'string' ? payload.customer_name.trim() : '';
+  const customerPhone = normalizePhone(typeof payload.customer_phone === 'string' ? payload.customer_phone : '');
+  const customerEmail = typeof payload.customer_email === 'string' ? payload.customer_email.trim() : '';
+  const deliveryZone = payload.delivery_zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
+  const shippingAddress = typeof payload.shipping_address === 'string' ? payload.shipping_address.trim() : '';
+  const orderNote = typeof payload.order_note === 'string' ? payload.order_note.trim().slice(0, 500) : '';
+  const paymentMethod = payload.payment_method === 'bkash' ? 'bkash' : payload.payment_method === 'cod' ? 'cod' : '';
+  const bkashSender = normalizePhone(typeof payload.bkash_sender === 'string' ? payload.bkash_sender : '');
+  const bkashTrxId = typeof payload.bkash_trx_id === 'string' ? payload.bkash_trx_id.trim().toUpperCase() : '';
+  const rawItems = Array.isArray(payload.items) ? payload.items : [];
+
+  const errors: Record<string, string[]> = {};
+  if (!customerName || customerName.length > 100) errors.customer_name = ['Please enter your full name.'];
+  if (!isValidPhone(customerPhone)) errors.customer_phone = ['Please enter a valid mobile number (e.g. 017XXXXXXXX).'];
+  if (customerEmail && (!EMAIL_RE.test(customerEmail) || customerEmail.length > 254)) {
+    errors.customer_email = ['Please enter a valid email address.'];
+  }
+  if (shippingAddress.length < 8 || shippingAddress.length > 500) {
+    errors.shipping_address = ['Please enter your complete delivery address.'];
+  }
+  if (!paymentMethod) {
+    errors.payment_method = ['Choose Cash on Delivery or bKash Send Money.'];
+  }
+  if (paymentMethod === 'bkash') {
+    if (!isValidPhone(bkashSender)) {
+      errors.bkash_sender = ['Enter the bKash number you sent money from.'];
+    }
+    if (!/^[A-Z0-9]{6,20}$/.test(bkashTrxId)) {
+      errors.bkash_trx_id = ['Enter a valid bKash Transaction ID (TrxID, 6–20 letters/numbers).'];
+    }
+  }
+  if (rawItems.length === 0 || rawItems.length > 30) {
+    errors.items = ['Your cart is empty.'];
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return jsonResponse(errors, 400, request, env);
+  }
+
+  // Merge duplicate slugs and fetch authoritative product prices & stock
+  const qtyBySlug = new Map<string, number>();
+  for (const raw of rawItems) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const item = raw as Record<string, unknown>;
+    const slug = typeof item.slug === 'string' ? item.slug.trim() : '';
+    const quantity = typeof item.quantity === 'number' ? Math.floor(item.quantity) : 0;
+    if (!slug || quantity < 1 || quantity > 20) {
+      return jsonResponse({ detail: 'Invalid cart item or quantity.' }, 400, request, env);
+    }
+    qtyBySlug.set(slug, (qtyBySlug.get(slug) ?? 0) + quantity);
+  }
+
+  const brand = await env.DB.prepare(
+    'SELECT bkash_number, delivery_inside_dhaka, delivery_outside_dhaka FROM brand_content WHERE key = ?',
+  )
+    .bind('home')
+    .first<{ bkash_number: string; delivery_inside_dhaka: number; delivery_outside_dhaka: number }>();
+
+  const resolvedItems: Array<{
+    product: ProductRow;
+    quantity: number;
+    line_total: number;
+  }> = [];
+
+  for (const [slug, quantity] of qtyBySlug.entries()) {
+    const product = await env.DB.prepare(
+      'SELECT * FROM products WHERE slug = ? AND is_published = 1',
+    )
+      .bind(slug)
+      .first<ProductRow>();
+
+    if (!product) {
+      return jsonResponse({ detail: `Product "${slug}" is no longer available.` }, 400, request, env);
+    }
+    if (product.stock < quantity) {
+      return jsonResponse(
+        { detail: `Only ${product.stock} left in stock for "${product.name}".` },
+        400,
+        request,
+        env,
+      );
+    }
+    resolvedItems.push({ product, quantity, line_total: product.price * quantity });
+  }
+
+  const subtotal = resolvedItems.reduce((sum, entry) => sum + entry.line_total, 0);
+  const deliveryCharge =
+    deliveryZone === 'outside_dhaka'
+      ? (brand?.delivery_outside_dhaka ?? 150)
+      : (brand?.delivery_inside_dhaka ?? 80);
+  const total = subtotal + deliveryCharge;
+  const orderNumber = generateOrderNumber();
+  const paymentStatus = paymentMethod === 'bkash' ? 'pending_verification' : 'unpaid';
+
+  const orderInsert = await env.DB.prepare(
+    `INSERT INTO orders (
+      order_number, customer_name, customer_phone, customer_email,
+      delivery_zone, shipping_address, order_note, payment_method,
+      bkash_sender, bkash_trx_id, payment_status, status,
+      subtotal, delivery_charge, total
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+  )
+    .bind(
+      orderNumber,
+      customerName,
+      customerPhone,
+      customerEmail,
+      deliveryZone,
+      shippingAddress,
+      orderNote,
+      paymentMethod,
+      paymentMethod === 'bkash' ? bkashSender : '',
+      paymentMethod === 'bkash' ? bkashTrxId : '',
+      paymentStatus,
+      subtotal,
+      deliveryCharge,
+      total,
+    )
+    .run();
+
+  const orderId = orderInsert.meta.last_row_id;
+
+  const batchStatements: D1PreparedStatement[] = [];
+  for (const entry of resolvedItems) {
+    batchStatements.push(
+      env.DB.prepare(
+        `INSERT INTO order_items (
+          order_id, product_id, product_slug, product_name, product_image,
+          category_slug, unit_price, quantity, line_total
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        orderId,
+        entry.product.id,
+        entry.product.slug,
+        entry.product.name,
+        entry.product.image,
+        entry.product.category_slug,
+        entry.product.price,
+        entry.quantity,
+        entry.line_total,
+      ),
+    );
+    batchStatements.push(
+      env.DB.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\', \'now\') WHERE id = ?')
+        .bind(entry.quantity, entry.product.id),
+    );
+  }
+  await env.DB.batch(batchStatements);
+
+  return jsonResponse(
+    {
+      id: orderId,
+      order_number: orderNumber,
+      customer_name: customerName,
+      customer_phone: customerPhone,
+      delivery_zone: deliveryZone,
+      shipping_address: shippingAddress,
+      payment_method: paymentMethod,
+      bkash_number: brand?.bkash_number ?? '01762049799',
+      bkash_sender: paymentMethod === 'bkash' ? bkashSender : '',
+      bkash_trx_id: paymentMethod === 'bkash' ? bkashTrxId : '',
+      payment_status: paymentStatus,
+      status: 'pending',
+      subtotal,
+      delivery_charge: deliveryCharge,
+      total,
+      items: resolvedItems.map((entry) => ({
+        product_slug: entry.product.slug,
+        product_name: entry.product.name,
+        product_image: entry.product.image,
+        unit_price: entry.product.price,
+        quantity: entry.quantity,
+        line_total: entry.line_total,
+      })),
+    },
+    201,
+    request,
+    env,
+  );
+}
+
+async function handleGetCustomerMessages(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const phone = normalizePhone(url.searchParams.get('phone') ?? '');
+  if (!isValidPhone(phone)) {
+    return jsonResponse({ detail: 'Enter a valid phone number to load your messages.' }, 400, request, env);
+  }
+
+  const result = await env.DB.prepare(
+    `SELECT id, phone, customer_name, sender, message, created_at
+     FROM customer_messages
+     WHERE phone = ?
+     ORDER BY created_at ASC, id ASC
+     LIMIT 200`,
+  )
+    .bind(phone)
+    .all();
+
+  return jsonResponse({ phone, messages: result.results ?? [] }, 200, request, env);
+}
+
+async function handleSendCustomerMessage(request: Request, env: Env): Promise<Response> {
+  const allowed = await checkRateLimit(request, env, 'chat', MESSAGE_LIMIT_PER_HOUR);
+  if (!allowed) {
+    return jsonResponse({ detail: 'Too many messages sent. Please wait a bit.' }, 429, request, env);
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  const phone = normalizePhone(typeof payload.phone === 'string' ? payload.phone : '');
+  const customerName = typeof payload.customer_name === 'string' ? payload.customer_name.trim().slice(0, 80) : '';
+  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+
+  if (!isValidPhone(phone)) {
+    return jsonResponse({ detail: 'Please enter a valid mobile number (e.g. 017XXXXXXXX).' }, 400, request, env);
+  }
+  if (!message || message.length > 2000) {
+    return jsonResponse({ detail: 'Message must be between 1 and 2000 characters.' }, 400, request, env);
+  }
+
+  const insert = await env.DB.prepare(
+    `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin)
+     VALUES (?, ?, 'customer', ?, 0)`,
+  )
+    .bind(phone, customerName, message)
+    .run();
+
+  const saved = await env.DB.prepare(
+    'SELECT id, phone, customer_name, sender, message, created_at FROM customer_messages WHERE id = ?',
+  )
+    .bind(insert.meta.last_row_id)
+    .first();
+
+  return jsonResponse(saved, 201, request, env);
+}
+
+async function handleCreateInquiry(request: Request, env: Env): Promise<Response> {
+  const allowed = await checkRateLimit(request, env, 'inquiry', INQUIRY_LIMIT_PER_HOUR);
+  if (!allowed) {
+    return jsonResponse(
+      { detail: 'Too many requests. Please try again in an hour.' },
+      429,
+      request,
+      env,
+    );
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+  const email = typeof payload.email === 'string' ? payload.email.trim() : '';
+  const phone = typeof payload.phone === 'string' ? payload.phone.trim() : '';
+  const subject = typeof payload.subject === 'string' ? payload.subject.trim() : '';
+  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+  const website = typeof payload.website === 'string' ? payload.website.trim() : '';
+
+  const errors: Record<string, string[]> = {};
+  if (!name) errors.name = ['Please enter your name.'];
+  else if (name.length > 100) errors.name = ['Name must be 100 characters or fewer.'];
+
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) {
+    errors.email = ['Enter a valid email address.'];
+  }
+
+  if (phone.length > 32) errors.phone = ['Phone must be 32 characters or fewer.'];
+  if (subject.length > 120) errors.subject = ['Subject must be 120 characters or fewer.'];
+
+  if (message.length < 5) errors.message = ['Please enter a message of at least 5 characters.'];
+  else if (message.length > 3000) errors.message = ['Message must be 3000 characters or fewer.'];
+
+  if (Object.keys(errors).length > 0) {
+    return jsonResponse(errors, 400, request, env);
+  }
+
+  if (!website) {
+    await env.DB.prepare(
+      `INSERT INTO contact_inquiries (name, email, phone, subject, message)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+      .bind(name, email, phone, subject, message)
+      .run();
+  }
+
+  return jsonResponse(
+    { detail: 'Thank you for reaching out. Our team will be in touch.' },
+    201,
+    request,
+    env,
+  );
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function handleServeMedia(request: Request, env: Env, rawKey: string): Promise<Response> {
+  const key = sanitizeMediaKey(decodeURIComponent(rawKey));
+  if (!key) {
+    return jsonResponse({ detail: 'Invalid media key.' }, 400, request, env);
+  }
+
+  // 1. Serve from R2 when configured
+  if (env.MEDIA_BUCKET) {
+    if (request.method === 'HEAD') {
+      const headObj = await env.MEDIA_BUCKET.head(key);
+      if (headObj) {
+        const headers = new Headers({ ...SECURITY_HEADERS, ...corsHeaders(request, env) });
+        headObj.writeHttpMetadata(headers);
+        headers.set('ETag', headObj.httpEtag);
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        headers.set('Content-Length', String(headObj.size));
+        return new Response(null, { status: 200, headers });
+      }
+    } else {
+      const ifNoneMatch = request.headers.get('If-None-Match');
+      const object = await env.MEDIA_BUCKET.get(key);
+      if (object) {
+        if (ifNoneMatch && ifNoneMatch === object.httpEtag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ETag: object.httpEtag,
+              'Cache-Control': 'public, max-age=31536000, immutable',
+              ...SECURITY_HEADERS,
+              ...corsHeaders(request, env),
+            },
+          });
+        }
+        const headers = new Headers({ ...SECURITY_HEADERS, ...corsHeaders(request, env) });
+        object.writeHttpMetadata(headers);
+        if (!headers.get('Content-Type')) headers.set('Content-Type', inferContentType(key));
+        headers.set('ETag', object.httpEtag);
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        return new Response(object.body, { status: 200, headers });
+      }
+    }
+  }
+
+  // 2. Fallback: Serve uploaded media stored in D1 media_files
+  const row = await env.DB.prepare(
+    'SELECT key, content_type, size, data_base64, created_at FROM media_files WHERE key = ?',
+  )
+    .bind(key)
+    .first<{ key: string; content_type: string; size: number; data_base64: string; created_at: string }>();
+
+  if (!row) {
+    return jsonResponse({ detail: 'Media object not found.' }, 404, request, env);
+  }
+
+  const etag = `"d1-${row.size}-${row.created_at}"`;
+  if (request.headers.get('If-None-Match') === etag) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ...SECURITY_HEADERS,
+        ...corsHeaders(request, env),
+      },
+    });
+  }
+
+  const headers = new Headers({
+    'Content-Type': row.content_type || inferContentType(key),
+    'Content-Length': String(row.size),
+    ETag: etag,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    ...SECURITY_HEADERS,
+    ...corsHeaders(request, env),
+  });
+
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers });
+  }
+
+  const bytes = base64ToBytes(row.data_base64);
+  return new Response(bytes, { status: 200, headers });
+}
+
+// ---------- Admin Handlers ----------
+
+async function handleAdminStats(request: Request, env: Env): Promise<Response> {
+  const [
+    orderSummary,
+    catalogSummary,
+    commSummary,
+    productSales,
+    dailySales,
+    recentOrders,
+  ] = await Promise.all([
+    env.DB.prepare(
+      `SELECT
+        COUNT(*) AS total_orders,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS total_revenue,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' AND (payment_status = 'verified' OR status = 'delivered') THEN total ELSE 0 END), 0) AS confirmed_revenue,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_status != 'verified' AND status != 'delivered' THEN total ELSE 0 END), 0) AS pending_revenue,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method = 'cod' THEN total ELSE 0 END), 0) AS cod_revenue,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method = 'bkash' THEN total ELSE 0 END), 0) AS bkash_revenue,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_orders,
+        SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_orders,
+        SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing_orders,
+        SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) AS shipped_orders,
+        SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) AS delivered_orders,
+        SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_orders,
+        SUM(CASE WHEN payment_method = 'bkash' AND payment_status = 'pending_verification' AND status != 'cancelled' THEN 1 ELSE 0 END) AS bkash_pending_verification
+       FROM orders`,
+    ).first<Record<string, number>>(),
+    env.DB.prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM categories) AS total_categories,
+        COUNT(*) AS total_products,
+        SUM(CASE WHEN is_published = 1 THEN 1 ELSE 0 END) AS published_products,
+        SUM(CASE WHEN stock > 0 AND stock <= 5 THEN 1 ELSE 0 END) AS low_stock_count,
+        SUM(CASE WHEN stock = 0 THEN 1 ELSE 0 END) AS out_of_stock_count,
+        COALESCE(SUM(stock), 0) AS total_inventory_units
+       FROM products`,
+    ).first<Record<string, number>>(),
+    env.DB.prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM customer_messages WHERE sender = 'customer' AND is_read_by_admin = 0) AS unread_messages,
+        (SELECT COUNT(DISTINCT phone) FROM customer_messages) AS total_conversations,
+        (SELECT COUNT(*) FROM contact_inquiries WHERE status = 'new') AS new_inquiries`,
+    ).first<Record<string, number>>(),
+    env.DB.prepare(
+      `SELECT
+        p.slug AS product_slug,
+        p.name AS product_name,
+        p.category_slug,
+        p.price,
+        p.stock,
+        COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN oi.quantity ELSE 0 END), 0) AS units_sold,
+        COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN oi.line_total ELSE 0 END), 0) AS revenue
+       FROM products p
+       LEFT JOIN order_items oi ON oi.product_slug = p.slug
+       LEFT JOIN orders o ON o.id = oi.order_id
+       GROUP BY p.id
+       ORDER BY revenue DESC, units_sold DESC, p.sort_order ASC`,
+    ).all(),
+    env.DB.prepare(
+      `SELECT
+        substr(created_at, 1, 10) AS day,
+        COUNT(*) AS orders_count,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS revenue
+       FROM orders
+       GROUP BY substr(created_at, 1, 10)
+       ORDER BY day DESC
+       LIMIT 14`,
+    ).all(),
+    env.DB.prepare(
+      `SELECT id, order_number, customer_name, customer_phone, payment_method, bkash_trx_id,
+              payment_status, status, total, created_at
+       FROM orders
+       ORDER BY created_at DESC
+       LIMIT 8`,
+    ).all(),
+  ]);
+
+  const activeOrders = (orderSummary?.total_orders ?? 0) - (orderSummary?.cancelled_orders ?? 0);
+  const totalRevenue = orderSummary?.total_revenue ?? 0;
+
+  return jsonResponse(
+    {
+      revenue: {
+        total: totalRevenue,
+        confirmed: orderSummary?.confirmed_revenue ?? 0,
+        pending: orderSummary?.pending_revenue ?? 0,
+        cod: orderSummary?.cod_revenue ?? 0,
+        bkash: orderSummary?.bkash_revenue ?? 0,
+        average_order_value: activeOrders > 0 ? Math.round(totalRevenue / activeOrders) : 0,
+      },
+      orders: {
+        total: orderSummary?.total_orders ?? 0,
+        pending: orderSummary?.pending_orders ?? 0,
+        confirmed: orderSummary?.confirmed_orders ?? 0,
+        processing: orderSummary?.processing_orders ?? 0,
+        shipped: orderSummary?.shipped_orders ?? 0,
+        delivered: orderSummary?.delivered_orders ?? 0,
+        cancelled: orderSummary?.cancelled_orders ?? 0,
+        bkash_pending_verification: orderSummary?.bkash_pending_verification ?? 0,
+      },
+      catalog: {
+        total_categories: catalogSummary?.total_categories ?? 0,
+        total_products: catalogSummary?.total_products ?? 0,
+        published_products: catalogSummary?.published_products ?? 0,
+        low_stock_count: catalogSummary?.low_stock_count ?? 0,
+        out_of_stock_count: catalogSummary?.out_of_stock_count ?? 0,
+        total_inventory_units: catalogSummary?.total_inventory_units ?? 0,
+      },
+      communications: {
+        unread_messages: commSummary?.unread_messages ?? 0,
+        total_conversations: commSummary?.total_conversations ?? 0,
+        new_inquiries: commSummary?.new_inquiries ?? 0,
+      },
+      product_sales: productSales.results ?? [],
+      daily_sales: (dailySales.results ?? []).reverse(),
+      recent_orders: recentOrders.results ?? [],
+    },
+    200,
+    request,
+    env,
+  );
+}
+
+async function handleAdminUpdateBrand(request: Request, env: Env): Promise<Response> {
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  const stringFields = [
+    'announcement',
+    'bangla_tagline',
+    'hero_eyebrow',
+    'hero_title',
+    'hero_accent',
+    'hero_description',
+    'hero_image',
+    'hero_image_alt',
+    'collection_eyebrow',
+    'collection_heading',
+    'collection_description',
+    'story_eyebrow',
+    'story_heading',
+    'story_body',
+    'story_image',
+    'story_image_alt',
+    'contact_heading',
+    'contact_description',
+    'contact_email',
+    'contact_phone',
+    'bkash_number',
+    'whatsapp_number',
+    'instagram_url',
+    'facebook_url',
+    'studio_address',
+  ] as const;
+
+  const updates: string[] = [];
+  const values: unknown[] = [];
+
+  for (const field of stringFields) {
+    if (field in payload && typeof payload[field] === 'string') {
+      const value = payload[field].trim();
+      if ((field === 'hero_image' || field === 'story_image') && !isValidImageReference(value)) {
+        return jsonResponse(
+          { [field]: ['Use /images/..., /media/..., or a secure https:// image URL.'] },
+          400,
+          request,
+          env,
+        );
+      }
+      if (field === 'contact_email' && value && !EMAIL_RE.test(value)) {
+        return jsonResponse({ contact_email: ['Enter a valid email address.'] }, 400, request, env);
+      }
+      updates.push(`${field} = ?`);
+      values.push(value);
+    }
+  }
+
+  for (const numField of ['delivery_inside_dhaka', 'delivery_outside_dhaka'] as const) {
+    if (numField in payload && typeof payload[numField] === 'number' && payload[numField] >= 0) {
+      updates.push(`${numField} = ?`);
+      values.push(Math.floor(payload[numField]));
+    }
+  }
+
+  if (updates.length === 0) {
+    return jsonResponse({ detail: 'No editable fields provided.' }, 400, request, env);
+  }
+
+  updates.push(`updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`);
+  await env.DB.prepare(`UPDATE brand_content SET ${updates.join(', ')} WHERE key = 'home'`)
+    .bind(...values)
+    .run();
+
+  return handleGetBrand(request, env);
+}
+
+async function handleAdminCategories(request: Request, env: Env, slugParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const result = await env.DB.prepare(
+      `SELECT c.*, COUNT(p.id) AS product_count
+       FROM categories c
+       LEFT JOIN products p ON p.category_slug = c.slug
+       GROUP BY c.id
+       ORDER BY c.sort_order ASC, c.id ASC`,
+    ).all<CategoryRow>();
+    return jsonResponse((result.results ?? []).map(formatCategory), 200, request, env);
+  }
+
+  if (request.method === 'DELETE' && slugParam) {
+    const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM products WHERE category_slug = ?')
+      .bind(slugParam)
+      .first<{ cnt: number }>();
+    if ((countRow?.cnt ?? 0) > 0) {
+      return jsonResponse(
+        { detail: 'Move or delete products in this category before deleting it.' },
+        409,
+        request,
+        env,
+      );
+    }
+    await env.DB.prepare('DELETE FROM categories WHERE slug = ?').bind(slugParam).run();
+    return jsonResponse({ detail: 'Deleted.', slug: slugParam }, 200, request, env);
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  if (request.method === 'POST') {
+    const slug = typeof payload.slug === 'string' ? payload.slug.trim().toLowerCase() : '';
+    const number = typeof payload.number === 'string' ? payload.number.trim() : '01';
+    const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+    const note = typeof payload.note === 'string' ? payload.note.trim() : '';
+    const description = typeof payload.description === 'string' ? payload.description.trim() : '';
+    const image = typeof payload.image === 'string' ? payload.image.trim() : '';
+    const imageAlt = typeof payload.image_alt === 'string' ? payload.image_alt.trim() : name;
+    const sortOrder = typeof payload.sort_order === 'number' && payload.sort_order >= 0 ? Math.floor(payload.sort_order) : 0;
+    const isPublished = payload.is_published === false ? 0 : 1;
+
+    if (!SLUG_RE.test(slug) || !name || !isValidImageReference(image)) {
+      return jsonResponse(
+        { detail: 'Provide valid slug (lowercase letters, numbers, hyphens), name, and image path/URL.' },
+        400,
+        request,
+        env,
+      );
+    }
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO categories (slug, number, name, note, description, image, image_alt, sort_order, is_published)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(slug, number, name, note, description, image, imageAlt, sortOrder, isPublished)
+        .run();
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        return jsonResponse({ detail: `Category slug "${slug}" already exists.` }, 409, request, env);
+      }
+      throw error;
+    }
+
+    const created = await env.DB.prepare('SELECT * FROM categories WHERE slug = ?').bind(slug).first<CategoryRow>();
+    return jsonResponse(created ? formatCategory(created) : { slug }, 201, request, env);
+  }
+
+  if (request.method === 'PUT' && slugParam) {
+    const updates: string[] = [];
+    const values: unknown[] = [];
+
+    if (typeof payload.slug === 'string' && payload.slug.trim().toLowerCase() !== slugParam) {
+      const nextSlug = payload.slug.trim().toLowerCase();
+      if (!SLUG_RE.test(nextSlug)) {
+        return jsonResponse({ detail: 'Invalid slug format.' }, 400, request, env);
+      }
+      updates.push('slug = ?');
+      values.push(nextSlug);
+    }
+    for (const field of ['number', 'name', 'note', 'description', 'image', 'image_alt'] as const) {
+      if (typeof payload[field] === 'string') {
+        const val = payload[field].trim();
+        if (field === 'image' && !isValidImageReference(val)) {
+          return jsonResponse({ image: ['Invalid image path or URL.'] }, 400, request, env);
+        }
+        updates.push(`${field} = ?`);
+        values.push(val);
+      }
+    }
+    if (typeof payload.sort_order === 'number' && payload.sort_order >= 0) {
+      updates.push('sort_order = ?');
+      values.push(Math.floor(payload.sort_order));
+    }
+    if (typeof payload.is_published === 'boolean') {
+      updates.push('is_published = ?');
+      values.push(payload.is_published ? 1 : 0);
+    }
+
+    if (!updates.length) return jsonResponse({ detail: 'No fields to update.' }, 400, request, env);
+
+    values.push(slugParam);
+    try {
+      await env.DB.prepare(`UPDATE categories SET ${updates.join(', ')} WHERE slug = ?`)
+        .bind(...values)
+        .run();
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        return jsonResponse({ detail: 'A category with that slug already exists.' }, 409, request, env);
+      }
+      throw error;
+    }
+
+    const lookupSlug = typeof payload.slug === 'string' ? payload.slug.trim().toLowerCase() : slugParam;
+    const updated = await env.DB.prepare('SELECT * FROM categories WHERE slug = ?').bind(lookupSlug).first<CategoryRow>();
+    if (!updated) return jsonResponse({ detail: 'Category not found.' }, 404, request, env);
+    return jsonResponse(formatCategory(updated), 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminProducts(request: Request, env: Env, slugParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const result = await env.DB.prepare(
+      `SELECT p.*, c.name AS category_name
+       FROM products p
+       LEFT JOIN categories c ON c.slug = p.category_slug
+       ORDER BY p.sort_order ASC, p.id ASC`,
+    ).all<ProductRow>();
+    return jsonResponse((result.results ?? []).map(formatProduct), 200, request, env);
+  }
+
+  if (request.method === 'DELETE' && slugParam) {
+    await env.DB.prepare('DELETE FROM products WHERE slug = ?').bind(slugParam).run();
+    return jsonResponse({ detail: 'Deleted.', slug: slugParam }, 200, request, env);
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  if (request.method === 'POST') {
+    const slug = typeof payload.slug === 'string' ? payload.slug.trim().toLowerCase() : '';
+    const sku = typeof payload.sku === 'string' ? payload.sku.trim().toUpperCase() : `MNZ-${Date.now().toString().slice(-6)}`;
+    const categorySlug = typeof payload.category_slug === 'string' ? payload.category_slug.trim().toLowerCase() : '';
+    const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+    const subtitle = typeof payload.subtitle === 'string' ? payload.subtitle.trim() : '';
+    const description = typeof payload.description === 'string' ? payload.description.trim() : '';
+    const material = typeof payload.material === 'string' ? payload.material.trim() : '';
+    const dimensions = typeof payload.dimensions === 'string' ? payload.dimensions.trim() : '';
+    const price = typeof payload.price === 'number' && payload.price >= 0 ? Math.floor(payload.price) : -1;
+    const compareAtPrice =
+      typeof payload.compare_at_price === 'number' && payload.compare_at_price > 0
+        ? Math.floor(payload.compare_at_price)
+        : null;
+    const stock = typeof payload.stock === 'number' && payload.stock >= 0 ? Math.floor(payload.stock) : 0;
+    const image = typeof payload.image === 'string' ? payload.image.trim() : '';
+    const imageAlt = typeof payload.image_alt === 'string' ? payload.image_alt.trim() : name;
+    const gallery = Array.isArray(payload.gallery)
+      ? payload.gallery.filter((item): item is string => typeof item === 'string' && isValidImageReference(item))
+      : [image];
+    const isFeatured = payload.is_featured === true ? 1 : 0;
+    const isPublished = payload.is_published === false ? 0 : 1;
+    const sortOrder = typeof payload.sort_order === 'number' && payload.sort_order >= 0 ? Math.floor(payload.sort_order) : 0;
+
+    if (!SLUG_RE.test(slug) || !categorySlug || !name || price < 0 || !isValidImageReference(image)) {
+      return jsonResponse(
+        { detail: 'Provide valid slug, category_slug, name, price, and image (/images/..., /media/..., or https://...).' },
+        400,
+        request,
+        env,
+      );
+    }
+
+    try {
+      await env.DB.prepare(
+        `INSERT INTO products (
+          slug, sku, category_slug, name, subtitle, description, material, dimensions,
+          price, compare_at_price, stock, image, image_alt, gallery_json,
+          is_featured, is_published, sort_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          slug,
+          sku,
+          categorySlug,
+          name,
+          subtitle,
+          description,
+          material,
+          dimensions,
+          price,
+          compareAtPrice,
+          stock,
+          image,
+          imageAlt,
+          JSON.stringify(gallery.length ? gallery : [image]),
+          isFeatured,
+          isPublished,
+          sortOrder,
+        )
+        .run();
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        return jsonResponse({ detail: 'Duplicate product slug/SKU or unknown category.' }, 409, request, env);
+      }
+      throw error;
+    }
+
+    const created = await env.DB.prepare(
+      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.slug = p.category_slug WHERE p.slug = ?',
+    )
+      .bind(slug)
+      .first<ProductRow>();
+    return jsonResponse(created ? formatProduct(created) : { slug }, 201, request, env);
+  }
+
+  if (request.method === 'PUT' && slugParam) {
+    const updates: string[] = [];
+    const values: unknown[] = [];
+
+    for (const field of ['sku', 'category_slug', 'name', 'subtitle', 'description', 'material', 'dimensions', 'image', 'image_alt'] as const) {
+      if (typeof payload[field] === 'string') {
+        const val = payload[field].trim();
+        if (field === 'image' && !isValidImageReference(val)) {
+          return jsonResponse({ image: ['Invalid image path or URL.'] }, 400, request, env);
+        }
+        updates.push(`${field} = ?`);
+        values.push(field === 'sku' ? val.toUpperCase() : field === 'category_slug' ? val.toLowerCase() : val);
+      }
+    }
+    if (typeof payload.price === 'number' && payload.price >= 0) {
+      updates.push('price = ?');
+      values.push(Math.floor(payload.price));
+    }
+    if ('compare_at_price' in payload) {
+      const cap =
+        typeof payload.compare_at_price === 'number' && payload.compare_at_price > 0
+          ? Math.floor(payload.compare_at_price)
+          : null;
+      updates.push('compare_at_price = ?');
+      values.push(cap);
+    }
+    if (typeof payload.stock === 'number' && payload.stock >= 0) {
+      updates.push('stock = ?');
+      values.push(Math.floor(payload.stock));
+    }
+    if (typeof payload.sort_order === 'number' && payload.sort_order >= 0) {
+      updates.push('sort_order = ?');
+      values.push(Math.floor(payload.sort_order));
+    }
+    if (typeof payload.is_featured === 'boolean') {
+      updates.push('is_featured = ?');
+      values.push(payload.is_featured ? 1 : 0);
+    }
+    if (typeof payload.is_published === 'boolean') {
+      updates.push('is_published = ?');
+      values.push(payload.is_published ? 1 : 0);
+    }
+    if (Array.isArray(payload.gallery)) {
+      const valid = payload.gallery.filter((item): item is string => typeof item === 'string' && isValidImageReference(item));
+      updates.push('gallery_json = ?');
+      values.push(JSON.stringify(valid));
+    }
+
+    if (!updates.length) return jsonResponse({ detail: 'No fields to update.' }, 400, request, env);
+
+    updates.push(`updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`);
+    values.push(slugParam);
+
+    try {
+      await env.DB.prepare(`UPDATE products SET ${updates.join(', ')} WHERE slug = ?`)
+        .bind(...values)
+        .run();
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        return jsonResponse({ detail: 'Duplicate SKU or invalid category.' }, 409, request, env);
+      }
+      throw error;
+    }
+
+    const updated = await env.DB.prepare(
+      'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.slug = p.category_slug WHERE p.slug = ?',
+    )
+      .bind(slugParam)
+      .first<ProductRow>();
+    if (!updated) return jsonResponse({ detail: 'Product not found.' }, 404, request, env);
+    return jsonResponse(formatProduct(updated), 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminOrders(request: Request, env: Env, idParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const ordersResult = await env.DB.prepare(
+      'SELECT * FROM orders ORDER BY created_at DESC LIMIT 200',
+    ).all<OrderRow>();
+    const itemsResult = await env.DB.prepare(
+      'SELECT * FROM order_items ORDER BY id ASC',
+    ).all<OrderItemRow>();
+
+    const itemsByOrder = new Map<number, OrderItemRow[]>();
+    for (const item of itemsResult.results ?? []) {
+      const list = itemsByOrder.get(item.order_id) ?? [];
+      list.push(item);
+      itemsByOrder.set(item.order_id, list);
+    }
+
+    const combined = (ordersResult.results ?? []).map((order) => ({
+      ...order,
+      items: itemsByOrder.get(order.id) ?? [],
+    }));
+    return jsonResponse(combined, 200, request, env);
+  }
+
+  if (request.method === 'PATCH' && idParam) {
+    const orderId = Number(idParam);
+    const existing = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<OrderRow>();
+    if (!existing) return jsonResponse({ detail: 'Order not found.' }, 404, request, env);
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+    }
+
+    const updates: string[] = [];
+    const values: unknown[] = [];
+    let nextStatus = existing.status;
+
+    if (typeof payload.status === 'string') {
+      const s = payload.status.trim();
+      if (!ORDER_STATUSES.has(s)) {
+        return jsonResponse({ detail: 'Invalid order status.' }, 400, request, env);
+      }
+      nextStatus = s as OrderRow['status'];
+      updates.push('status = ?');
+      values.push(s);
+    }
+    if (typeof payload.payment_status === 'string') {
+      const ps = payload.payment_status.trim();
+      if (!PAYMENT_STATUSES.has(ps)) {
+        return jsonResponse({ detail: 'Invalid payment status.' }, 400, request, env);
+      }
+      updates.push('payment_status = ?');
+      values.push(ps);
+    }
+
+    if (!updates.length) return jsonResponse({ detail: 'No fields to update.' }, 400, request, env);
+    updates.push(`updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`);
+    values.push(orderId);
+
+    await env.DB.prepare(`UPDATE orders SET ${updates.join(', ')} WHERE id = ?`).bind(...values).run();
+
+    // Restore stock if order transitions to cancelled
+    if (existing.status !== 'cancelled' && nextStatus === 'cancelled') {
+      const orderItems = await env.DB.prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?')
+        .bind(orderId)
+        .all<{ product_id: number | null; quantity: number }>();
+      const restore = (orderItems.results ?? [])
+        .filter((it) => it.product_id !== null)
+        .map((it) =>
+          env.DB.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').bind(it.quantity, it.product_id),
+        );
+      if (restore.length) await env.DB.batch(restore);
+    }
+
+    const updated = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first<OrderRow>();
+    const items = await env.DB.prepare('SELECT * FROM order_items WHERE order_id = ?').bind(orderId).all<OrderItemRow>();
+    return jsonResponse({ ...updated, items: items.results ?? [] }, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminMessages(request: Request, env: Env, phoneParam?: string): Promise<Response> {
+  if (request.method === 'GET' && !phoneParam) {
+    const result = await env.DB.prepare(
+      `SELECT
+        phone,
+        MAX(CASE WHEN customer_name != '' THEN customer_name ELSE NULL END) AS customer_name,
+        COUNT(*) AS message_count,
+        SUM(CASE WHEN sender = 'customer' AND is_read_by_admin = 0 THEN 1 ELSE 0 END) AS unread_count,
+        MAX(created_at) AS last_at,
+        (SELECT message FROM customer_messages cm2 WHERE cm2.phone = cm.phone ORDER BY cm2.created_at DESC, cm2.id DESC LIMIT 1) AS last_message,
+        (SELECT sender FROM customer_messages cm2 WHERE cm2.phone = cm.phone ORDER BY cm2.created_at DESC, cm2.id DESC LIMIT 1) AS last_sender
+       FROM customer_messages cm
+       GROUP BY phone
+       ORDER BY last_at DESC`,
+    ).all();
+    return jsonResponse(result.results ?? [], 200, request, env);
+  }
+
+  if (request.method === 'GET' && phoneParam) {
+    const phone = normalizePhone(phoneParam);
+    await env.DB.prepare(
+      `UPDATE customer_messages SET is_read_by_admin = 1 WHERE phone = ? AND sender = 'customer' AND is_read_by_admin = 0`,
+    )
+      .bind(phone)
+      .run();
+
+    const result = await env.DB.prepare(
+      `SELECT id, phone, customer_name, sender, message, is_read_by_admin, created_at
+       FROM customer_messages
+       WHERE phone = ?
+       ORDER BY created_at ASC, id ASC`,
+    )
+      .bind(phone)
+      .all();
+    return jsonResponse({ phone, messages: result.results ?? [] }, 200, request, env);
+  }
+
+  if (request.method === 'POST') {
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+    }
+    const phone = normalizePhone(typeof payload.phone === 'string' ? payload.phone : '');
+    const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+    if (!isValidPhone(phone) || !message || message.length > 2000) {
+      return jsonResponse({ detail: 'Provide a valid phone and reply message.' }, 400, request, env);
+    }
+
+    const insert = await env.DB.prepare(
+      `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin)
+       VALUES (?, 'MANZOOR Concierge', 'admin', ?, 1)`,
+    )
+      .bind(phone, message)
+      .run();
+
+    const saved = await env.DB.prepare('SELECT * FROM customer_messages WHERE id = ?')
+      .bind(insert.meta.last_row_id)
+      .first();
+    return jsonResponse(saved, 201, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminInquiries(request: Request, env: Env, idParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const result = await env.DB.prepare(
+      `SELECT id, name, email, phone, subject, message, status, created_at
+       FROM contact_inquiries
+       ORDER BY created_at DESC
+       LIMIT 200`,
+    ).all();
+    return jsonResponse(result.results ?? [], 200, request, env);
+  }
+
+  if (request.method === 'PATCH' && idParam) {
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+    }
+    const status = typeof payload.status === 'string' ? payload.status.trim() : '';
+    if (!['new', 'in_progress', 'resolved'].includes(status)) {
+      return jsonResponse({ status: ['Status must be new, in_progress, or resolved.'] }, 400, request, env);
+    }
+    await env.DB.prepare('UPDATE contact_inquiries SET status = ? WHERE id = ?')
+      .bind(status, Number(idParam))
+      .run();
+    const row = await env.DB.prepare('SELECT * FROM contact_inquiries WHERE id = ?')
+      .bind(Number(idParam))
+      .first();
+    if (!row) return jsonResponse({ detail: 'Inquiry not found.' }, 404, request, env);
+    return jsonResponse(row, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminListMedia(request: Request, env: Env): Promise<Response> {
+  if (env.MEDIA_BUCKET) {
+    const url = new URL(request.url);
+    const prefix = url.searchParams.get('prefix') ?? undefined;
+    const listed = await env.MEDIA_BUCKET.list({ prefix, limit: 1000 });
+    const totalBytes = listed.objects.reduce((sum, item) => sum + item.size, 0);
+    const freeTierBytes = Number(env.R2_FREE_TIER_BYTES ?? DEFAULT_R2_FREE_TIER_BYTES);
+
+    return jsonResponse(
+      {
+        backend: 'r2',
+        count: listed.objects.length,
+        truncated: listed.truncated,
+        storage: {
+          used_bytes: totalBytes,
+          free_tier_bytes: freeTierBytes,
+          used_percent: Number(((totalBytes / freeTierBytes) * 100).toFixed(4)),
+        },
+        objects: listed.objects.map((item) => ({
+          key: item.key,
+          url: buildPublicMediaUrl(item.key, env),
+          size: item.size,
+          etag: item.httpEtag,
+          uploaded: item.uploaded.toISOString(),
+          content_type: item.httpMetadata?.contentType ?? inferContentType(item.key),
+        })),
+      },
+      200,
+      request,
+      env,
+    );
+  }
+
+  const listed = await env.DB.prepare(
+    'SELECT key, content_type, size, created_at FROM media_files ORDER BY created_at DESC LIMIT 500',
+  ).all<{ key: string; content_type: string; size: number; created_at: string }>();
+
+  const rows = listed.results ?? [];
+  const totalBytes = rows.reduce((sum, item) => sum + item.size, 0);
+  return jsonResponse(
+    {
+      backend: 'd1',
+      count: rows.length,
+      truncated: false,
+      storage: { used_bytes: totalBytes },
+      objects: rows.map((item) => ({
+        key: item.key,
+        url: `/media/${item.key}`,
+        size: item.size,
+        uploaded: item.created_at,
+        content_type: item.content_type,
+      })),
+    },
+    200,
+    request,
+    env,
+  );
+}
+
+async function handleAdminUploadMedia(request: Request, env: Env): Promise<Response> {
+  const contentTypeHeader = request.headers.get('Content-Type') ?? '';
+  let fileBuffer: ArrayBuffer;
+  let mimeType = '';
+  let targetKey = '';
+
+  if (contentTypeHeader.includes('multipart/form-data')) {
+    const formData = await request.formData();
+    const fileEntry = formData.get('file');
+    const customKey = formData.get('key');
+
+    if (!(fileEntry instanceof File)) {
+      return jsonResponse({ detail: 'Missing multipart field "file".' }, 400, request, env);
+    }
+    if (fileEntry.size === 0 || fileEntry.size > MAX_UPLOAD_BYTES) {
+      return jsonResponse({ detail: 'Image size must be between 1 byte and 10 MB.' }, 400, request, env);
+    }
+    mimeType = fileEntry.type || inferContentType(fileEntry.name);
+    const rawName = typeof customKey === 'string' && customKey.trim()
+      ? customKey.trim()
+      : `uploads/${Date.now()}-${fileEntry.name.replace(/[^a-zA-Z0-9._-]/g, '-')}`;
+    const sanitized = sanitizeMediaKey(rawName);
+    if (!sanitized) return jsonResponse({ detail: 'Invalid media key name.' }, 400, request, env);
+    targetKey = sanitized;
+    fileBuffer = await fileEntry.arrayBuffer();
+  } else {
+    const url = new URL(request.url);
+    const sanitized = sanitizeMediaKey(url.searchParams.get('key') ?? '');
+    if (!sanitized) return jsonResponse({ detail: 'Provide ?key=uploads/file.webp or multipart/form-data.' }, 400, request, env);
+    targetKey = sanitized;
+    mimeType = contentTypeHeader.split(';')[0]?.trim() || inferContentType(targetKey);
+    fileBuffer = await request.arrayBuffer();
+    if (fileBuffer.byteLength === 0 || fileBuffer.byteLength > MAX_UPLOAD_BYTES) {
+      return jsonResponse({ detail: 'Image size must be between 1 byte and 10 MB.' }, 400, request, env);
+    }
+  }
+
+  if (!ALLOWED_IMAGE_TYPES.has(mimeType)) {
+    return jsonResponse({ detail: `Unsupported image type "${mimeType}".` }, 400, request, env);
+  }
+
+  if (env.MEDIA_BUCKET) {
+    const putResult = await env.MEDIA_BUCKET.put(targetKey, fileBuffer, {
+      httpMetadata: {
+        contentType: mimeType,
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+    });
+
+    return jsonResponse(
+      {
+        key: putResult.key,
+        url: buildPublicMediaUrl(putResult.key, env),
+        size: putResult.size,
+        etag: putResult.httpEtag,
+        content_type: mimeType,
+        storage: 'r2',
+      },
+      201,
+      request,
+      env,
+    );
+  }
+
+  // Store compressed photo directly in D1 when R2 is not yet enabled (up to 700 KB binary)
+  if (fileBuffer.byteLength > 700 * 1024) {
+    return jsonResponse(
+      { detail: 'Compressed photo exceeds 700 KB D1 limit. Please try a smaller image or enable R2.' },
+      400,
+      request,
+      env,
+    );
+  }
+
+  const base64 = bytesToBase64(new Uint8Array(fileBuffer));
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO media_files (key, content_type, size, data_base64)
+     VALUES (?, ?, ?, ?)`,
+  )
+    .bind(targetKey, mimeType, fileBuffer.byteLength, base64)
+    .run();
+
+  return jsonResponse(
+    {
+      key: targetKey,
+      url: `/media/${targetKey}`,
+      size: fileBuffer.byteLength,
+      content_type: mimeType,
+      storage: 'd1',
+    },
+    201,
+    request,
+    env,
+  );
+}
+
+async function handleAdminDeleteMedia(request: Request, env: Env, rawKey: string): Promise<Response> {
+  const key = sanitizeMediaKey(decodeURIComponent(rawKey));
+  if (!key) return jsonResponse({ detail: 'Invalid media key.' }, 400, request, env);
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.delete(key);
+  }
+  await env.DB.prepare('DELETE FROM media_files WHERE key = ?').bind(key).run();
+  return jsonResponse({ detail: 'Deleted.', key }, 200, request, env);
+}
+
+// ---------- Router ----------
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...corsHeaders(request, env) } });
+    }
+
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    if ((pathname === '/health' || pathname === '/health/') && request.method === 'GET') {
+      return handleHealth(request, env);
+    }
+
+    if (pathname.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return handleServeMedia(request, env, pathname.slice('/media/'.length));
+    }
+
+    // Public Storefront APIs
+    if ((pathname === '/api/v1/brand' || pathname === '/api/v1/brand/') && request.method === 'GET') {
+      return handleGetBrand(request, env);
+    }
+    if (
+      (pathname === '/api/v1/categories' || pathname === '/api/v1/categories/' || pathname === '/api/v1/collections' || pathname === '/api/v1/collections/') &&
+      request.method === 'GET'
+    ) {
+      return handleGetCategories(request, env);
+    }
+    if ((pathname === '/api/v1/products' || pathname === '/api/v1/products/') && request.method === 'GET') {
+      return handleGetProducts(request, env);
+    }
+    const productDetailMatch = pathname.match(/^\/api\/v1\/products\/([^/]+)\/?$/);
+    if (productDetailMatch && request.method === 'GET') {
+      return handleGetProductDetail(request, env, decodeURIComponent(productDetailMatch[1]));
+    }
+    if ((pathname === '/api/v1/orders' || pathname === '/api/v1/orders/') && request.method === 'POST') {
+      return handleCreateOrder(request, env);
+    }
+    if (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/') {
+      if (request.method === 'GET') return handleGetCustomerMessages(request, env);
+      if (request.method === 'POST') return handleSendCustomerMessage(request, env);
+    }
+    if ((pathname === '/api/v1/inquiries' || pathname === '/api/v1/inquiries/') && request.method === 'POST') {
+      return handleCreateInquiry(request, env);
+    }
+
+    // Admin APIs (Bearer ADMIN_API_TOKEN)
+    if (pathname.startsWith('/api/v1/admin/')) {
+      const authError = requireAdmin(request, env);
+      if (authError) return authError;
+
+      if ((pathname === '/api/v1/admin/auth/verify' || pathname === '/api/v1/admin/auth/verify/') && request.method === 'GET') {
+        return jsonResponse({ ok: true }, 200, request, env);
+      }
+      if ((pathname === '/api/v1/admin/stats' || pathname === '/api/v1/admin/stats/') && request.method === 'GET') {
+        return handleAdminStats(request, env);
+      }
+      if (pathname === '/api/v1/admin/brand' || pathname === '/api/v1/admin/brand/') {
+        if (request.method === 'GET') return handleGetBrand(request, env);
+        if (request.method === 'PUT' || request.method === 'PATCH') return handleAdminUpdateBrand(request, env);
+      }
+
+      if (pathname === '/api/v1/admin/categories' || pathname === '/api/v1/admin/categories/') {
+        return handleAdminCategories(request, env);
+      }
+      const catMatch = pathname.match(/^\/api\/v1\/admin\/categories\/([^/]+)\/?$/);
+      if (catMatch) return handleAdminCategories(request, env, decodeURIComponent(catMatch[1]));
+
+      if (pathname === '/api/v1/admin/products' || pathname === '/api/v1/admin/products/') {
+        return handleAdminProducts(request, env);
+      }
+      const prodMatch = pathname.match(/^\/api\/v1\/admin\/products\/([^/]+)\/?$/);
+      if (prodMatch) return handleAdminProducts(request, env, decodeURIComponent(prodMatch[1]));
+
+      if (pathname === '/api/v1/admin/orders' || pathname === '/api/v1/admin/orders/') {
+        return handleAdminOrders(request, env);
+      }
+      const orderMatch = pathname.match(/^\/api\/v1\/admin\/orders\/(\d+)\/?$/);
+      if (orderMatch) return handleAdminOrders(request, env, orderMatch[1]);
+
+      if (pathname === '/api/v1/admin/messages' || pathname === '/api/v1/admin/messages/') {
+        return handleAdminMessages(request, env);
+      }
+      if ((pathname === '/api/v1/admin/messages/reply' || pathname === '/api/v1/admin/messages/reply/') && request.method === 'POST') {
+        return handleAdminMessages(request, env);
+      }
+      const msgPhoneMatch = pathname.match(/^\/api\/v1\/admin\/messages\/([^/]+)\/?$/);
+      if (msgPhoneMatch && request.method === 'GET') {
+        return handleAdminMessages(request, env, decodeURIComponent(msgPhoneMatch[1]));
+      }
+
+      if (pathname === '/api/v1/admin/inquiries' || pathname === '/api/v1/admin/inquiries/') {
+        return handleAdminInquiries(request, env);
+      }
+      const inquiryMatch = pathname.match(/^\/api\/v1\/admin\/inquiries\/(\d+)\/?$/);
+      if (inquiryMatch) return handleAdminInquiries(request, env, inquiryMatch[1]);
+
+      if (pathname === '/api/v1/admin/media' || pathname === '/api/v1/admin/media/') {
+        if (request.method === 'GET') return handleAdminListMedia(request, env);
+        if (request.method === 'POST') return handleAdminUploadMedia(request, env);
+      }
+      if (pathname.startsWith('/api/v1/admin/media/') && request.method === 'DELETE') {
+        return handleAdminDeleteMedia(request, env, pathname.slice('/api/v1/admin/media/'.length));
+      }
+
+      return jsonResponse({ detail: 'Admin endpoint not found.' }, 404, request, env);
+    }
+
+    if (pathname.startsWith('/api/')) {
+      return jsonResponse({ detail: 'Not found.' }, 404, request, env);
+    }
+
+    if (env.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+
+    return jsonResponse({ detail: 'Not found.' }, 404, request, env);
+  },
+} satisfies ExportedHandler<Env>;

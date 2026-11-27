@@ -1,0 +1,85 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --font-sans: var(--app-font-sans);
+  --font-serif: var(--app-font-serif);
+  --font-mono: var(--app-font-mono);
+  --radius-lg: var(--radius);
+}
+
+:root {
+  --background: 164 72% 9%;
+  --foreground: 41 36% 91%;
+  --border: 158 24% 26%;
+  --input: 158 24% 26%;
+  --ring: 42 46% 65%;
+  --card: 160 55% 12%;
+  --card-foreground: 41 36% 91%;
+  --primary: 43 48% 67%;
+  --primary-foreground: 164 72% 9%;
+  --secondary: 159 38% 18%;
+  --secondary-foreground: 41 36% 91%;
+  --muted: 159 38% 18%;
+  --muted-foreground: 42 13% 73%;
+  --accent: 43 48% 67%;
+  --accent-foreground: 164 72% 9%;
+  --destructive: 0 62% 44%;
+  --destructive-foreground: 39 45% 96%;
+  --app-font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --app-font-serif: 'Cormorant Garamond', Georgia, serif;
+  --app-font-mono: 'Space Mono', ui-monospace, monospace;
+  --radius: 0.75rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply font-sans antialiased bg-background text-foreground;
+  }
+  button,
+  a,
+  input {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 3px;
+  }
+}
+
+.serif {
+  font-family: var(--app-font-serif);
+}
+.mono {
+  font-family: var(--app-font-mono);
+}
+
+::selection {
+  color: #031c17;
+  background: #d3b46e;
+}
+
+select option {
+  color: #f3eddf;
+  background: #062a22;
+}

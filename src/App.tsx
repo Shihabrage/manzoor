@@ -1,0 +1,60 @@
+import { Drawers } from '@/components/Drawers';
+import { Footer } from '@/components/Footer';
+import { LiveChatWidget } from '@/components/LiveChatWidget';
+import { Navbar } from '@/components/Navbar';
+import { StoreProvider, useStore } from '@/lib/store-context';
+import { AdminPage } from '@/pages/AdminPage';
+import { CategoryPage } from '@/pages/CategoryPage';
+import { CheckoutPage } from '@/pages/CheckoutPage';
+import { HomePage } from '@/pages/HomePage';
+import { ProductDetailPage } from '@/pages/ProductDetailPage';
+
+function AppRoutes() {
+  const { pathname } = useStore();
+  const cleanPath = pathname.replace(/\/+$/, '') || '/';
+
+  if (cleanPath === '/admin') {
+    return <AdminPage />;
+  }
+
+  let page = <HomePage />;
+
+  if (cleanPath === '/checkout') {
+    page = <CheckoutPage />;
+  } else if (cleanPath === '/product' || cleanPath === '/products') {
+    page = <CategoryPage categorySlug="all" />;
+  } else {
+    const detailMatch = cleanPath.match(/^\/product\/([^/]+)\/([^/]+)$/);
+    const categoryMatch = cleanPath.match(/^\/product\/([^/]+)$/);
+    if (detailMatch) {
+      page = (
+        <ProductDetailPage
+          categorySlug={decodeURIComponent(detailMatch[1])}
+          productSlug={decodeURIComponent(detailMatch[2])}
+        />
+      );
+    } else if (categoryMatch) {
+      page = <CategoryPage categorySlug={decodeURIComponent(categoryMatch[1])} />;
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-[#062a22] text-[#f3eddf]">
+      <Navbar />
+      <main id="main-content" className="flex-1">
+        {page}
+      </main>
+      <Footer />
+      <Drawers />
+      <LiveChatWidget />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <AppRoutes />
+    </StoreProvider>
+  );
+}
