@@ -85,17 +85,17 @@ export function AdminPage() {
 
   // Product editor state
   const [editingProductSlug, setEditingProductSlug] = useState<string | null>(null);
+  const [productCategoryFilter, setProductCategoryFilter] = useState<string>('all');
   const [productForm, setProductForm] = useState({
     name: '',
     slug: '',
     sku: '',
-    category_slug: 'handbags',
+    category_slug: '',
     subtitle: '',
     description: '',
     material: '',
     dimensions: '',
-    price: 5000,
-    compare_at_price: '',
+    price: 12500,
     stock: 10,
     image: '',
     gallery: [] as string[],
@@ -220,7 +220,6 @@ export function AdminPage() {
       material: p.material,
       dimensions: p.dimensions,
       price: p.price,
-      compare_at_price: p.compare_at_price ? String(p.compare_at_price) : '',
       stock: p.stock,
       image: p.image,
       gallery,
@@ -238,13 +237,12 @@ export function AdminPage() {
       name: '',
       slug: '',
       sku: `MNZ-${Date.now().toString().slice(-5)}`,
-      category_slug: categories[0]?.slug || 'handbags',
+      category_slug: '',
       subtitle: '',
       description: '',
       material: '',
       dimensions: '',
-      price: 5000,
-      compare_at_price: '',
+      price: 12500,
       stock: 10,
       image: '',
       gallery: [],
@@ -258,6 +256,10 @@ export function AdminPage() {
   async function saveProduct(event: FormEvent) {
     event.preventDefault();
     setNotice('');
+    if (!productForm.category_slug || !categories.some((c) => c.slug === productForm.category_slug)) {
+      setNotice('Please select a valid category before saving this product.');
+      return;
+    }
     if (!productForm.image) {
       setNotice('Please drag & drop or upload a product photo first.');
       return;
@@ -267,7 +269,7 @@ export function AdminPage() {
         ...productForm,
         slug: productForm.slug || slugify(productForm.name),
         price: Number(productForm.price),
-        compare_at_price: productForm.compare_at_price ? Number(productForm.compare_at_price) : null,
+        compare_at_price: null,
         stock: Number(productForm.stock),
         sort_order: Number(productForm.sort_order),
         image_alt: productForm.image_alt || productForm.name,
@@ -332,6 +334,11 @@ export function AdminPage() {
   async function saveCategory(event: FormEvent) {
     event.preventDefault();
     setNotice('');
+    const resolvedSlug = (categoryForm.slug || slugify(categoryForm.name)).trim().toLowerCase();
+    if (!resolvedSlug || resolvedSlug === 'all') {
+      setNotice('Please provide a valid category slug ("all" is reserved).');
+      return;
+    }
     if (!categoryForm.image) {
       setNotice('Please drag & drop or upload a category cover photo first.');
       return;
@@ -339,7 +346,7 @@ export function AdminPage() {
     try {
       const payload = {
         ...categoryForm,
-        slug: categoryForm.slug || slugify(categoryForm.name),
+        slug: resolvedSlug,
         sort_order: Number(categoryForm.sort_order),
         image_alt: categoryForm.image_alt || categoryForm.name,
       };
@@ -737,11 +744,16 @@ export function AdminPage() {
         )}
 
         {/* TAB 3: PRODUCTS CRUD */}
-        {tab === 'products' && (
+        {tab === 'products' && (() => {
+          const visibleProducts =
+            productCategoryFilter === 'all'
+              ? products
+              : products.filter((p) => p.category_slug === productCategoryFilter);
+          return (
           <div className="grid gap-6 lg:grid-cols-[1.1fr_.9fr]">
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="serif text-3xl">Products ({products.length})</h2>
+                <h2 className="serif text-3xl">Products ({visibleProducts.length})</h2>
                 <button
                   type="button"
                   onClick={resetProductForm}
@@ -750,8 +762,38 @@ export function AdminPage() {
                   <Plus size={13} /> New Product
                 </button>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setProductCategoryFilter('all')}
+                  className={`border px-2.5 py-1 text-[10px] uppercase tracking-[.12em] transition ${
+                    productCategoryFilter === 'all'
+                      ? 'border-[#d3b46e] bg-[#d3b46e] font-semibold text-[#031c17]'
+                      : 'border-[#315348] bg-[#072a22] text-[#d0cbbb] hover:border-[#d3b46e]'
+                  }`}
+                >
+                  All ({products.length})
+                </button>
+                {categories.map((c) => {
+                  const count = products.filter((p) => p.category_slug === c.slug).length;
+                  return (
+                    <button
+                      key={c.slug}
+                      type="button"
+                      onClick={() => setProductCategoryFilter(c.slug)}
+                      className={`border px-2.5 py-1 text-[10px] uppercase tracking-[.12em] transition ${
+                        productCategoryFilter === c.slug
+                          ? 'border-[#d3b46e] bg-[#d3b46e] font-semibold text-[#031c17]'
+                          : 'border-[#315348] bg-[#072a22] text-[#d0cbbb] hover:border-[#d3b46e]'
+                      }`}
+                    >
+                      {c.name} ({count})
+                    </button>
+                  );
+                })}
+              </div>
               <div className="space-y-2.5">
-                {products.map((p) => (
+                {visibleProducts.map((p) => (
                   <div
                     key={p.slug}
                     className={`flex items-center gap-3 border p-3 transition ${
@@ -768,7 +810,7 @@ export function AdminPage() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-[#f3eddf]">{p.name}</p>
                       <p className="text-[11px] text-[#9ea79d]">
-                        {p.category_slug} · {formatBDT(p.price)} · Stock: {p.stock}{' '}
+                        {p.category_name || p.category_slug} · {formatBDT(p.price)} · Stock: {p.stock}{' '}
                         {!p.is_published && '· [Hidden]'} {p.is_featured && '· ★ Featured'}
                       </p>
                     </div>
@@ -823,10 +865,12 @@ export function AdminPage() {
                 <label className="block">
                   Category *
                   <select
+                    required
                     value={productForm.category_slug}
                     onChange={(e) => setProductForm({ ...productForm, category_slug: e.target.value })}
                     className="mt-1 w-full border border-[#315348] bg-[#031c17] px-2.5 py-2"
                   >
+                    <option value="">Select a category…</option>
                     {categories.map((c) => (
                       <option key={c.slug} value={c.slug}>
                         {c.name}
@@ -842,24 +886,15 @@ export function AdminPage() {
                     className="mt-1 w-full border border-[#315348] bg-[#031c17] px-2.5 py-2"
                   />
                 </label>
-                <label className="block">
-                  Price (BDT ৳) *
+                <label className="block sm:col-span-2">
+                  Atelier Price (BDT ৳) *{' '}
+                  <span className="text-[10px] text-[#9ea79d]">(Luxury tier · no discount slash-outs)</span>
                   <input
                     required
                     type="number"
                     min={0}
                     value={productForm.price}
                     onChange={(e) => setProductForm({ ...productForm, price: Number(e.target.value) })}
-                    className="mt-1 w-full border border-[#315348] bg-[#031c17] px-2.5 py-2"
-                  />
-                </label>
-                <label className="block">
-                  Original Price (optional)
-                  <input
-                    type="number"
-                    min={0}
-                    value={productForm.compare_at_price}
-                    onChange={(e) => setProductForm({ ...productForm, compare_at_price: e.target.value })}
                     className="mt-1 w-full border border-[#315348] bg-[#031c17] px-2.5 py-2"
                   />
                 </label>
@@ -974,7 +1009,8 @@ export function AdminPage() {
               </div>
             </form>
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 4: CATEGORIES CRUD */}
         {tab === 'categories' && (

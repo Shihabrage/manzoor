@@ -266,6 +266,26 @@ export function HomePage() {
             <p className="mt-6 max-w-[500px] text-[13px] leading-[2] text-[#c8c8bc]">
               {brand.story_body}
             </p>
+            <div className="mt-7 grid max-w-[560px] gap-4 border-y border-[#1e4035] py-5 text-[11px] sm:grid-cols-3">
+              <div>
+                <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Heirloom Materials</p>
+                <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
+                  Full-grain calfskin, heavy 18k gold vermeil, Grade-A cashmere &amp; Narayanganj Jamdani silk.
+                </p>
+              </div>
+              <div>
+                <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Enduring Value</p>
+                <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
+                  Small-batch Dhaka atelier pricing with no seasonal markdowns or discount slash-outs.
+                </p>
+              </div>
+              <div>
+                <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Lifetime Care</p>
+                <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
+                  Complimentary atelier conditioning, finish polishing &amp; archival keepsake presentation.
+                </p>
+              </div>
+            </div>
             <div className="mt-8 flex flex-wrap gap-6">
               <a
                 href="/product/all"

@@ -476,17 +476,31 @@ async function handleGetProducts(request: Request, env: Env): Promise<Response> 
 }
 
 async function handleGetProductDetail(request: Request, env: Env, slug: string): Promise<Response> {
+  const url = new URL(request.url);
+  const requestedCategory = (url.searchParams.get('category') ?? '').trim().toLowerCase();
+
+  const where = ['p.slug = ?', 'p.is_published = 1', 'c.is_published = 1'];
+  const binds: unknown[] = [slug];
+  if (requestedCategory && requestedCategory !== 'all') {
+    where.push('p.category_slug = ?');
+    binds.push(requestedCategory);
+  }
+
   const row = await env.DB.prepare(
     `SELECT p.*, c.name AS category_name
      FROM products p
      JOIN categories c ON c.slug = p.category_slug
-     WHERE p.slug = ? AND p.is_published = 1 AND c.is_published = 1`,
+     WHERE ${where.join(' AND ')}`,
   )
-    .bind(slug)
+    .bind(...binds)
     .first<ProductRow>();
 
   if (!row) {
-    return jsonResponse({ detail: 'Product not found.' }, 404, request, env);
+    const detail =
+      requestedCategory && requestedCategory !== 'all'
+        ? 'Product not found in this category.'
+        : 'Product not found.';
+    return jsonResponse({ detail }, 404, request, env);
   }
 
   const category = await env.DB.prepare('SELECT * FROM categories WHERE slug = ?')
@@ -504,20 +518,7 @@ async function handleGetProductDetail(request: Request, env: Env, slug: string):
     .bind(row.category_slug, row.slug)
     .all<ProductRow>();
 
-  let relatedRows = related.results ?? [];
-  if (relatedRows.length < 4) {
-    const extra = await env.DB.prepare(
-      `SELECT p.*, c.name AS category_name
-       FROM products p
-       JOIN categories c ON c.slug = p.category_slug
-       WHERE p.category_slug != ? AND p.slug != ? AND p.is_published = 1 AND c.is_published = 1
-       ORDER BY p.is_featured DESC, p.sort_order ASC
-       LIMIT ?`,
-    )
-      .bind(row.category_slug, row.slug, 4 - relatedRows.length)
-      .all<ProductRow>();
-    relatedRows = [...relatedRows, ...(extra.results ?? [])];
-  }
+  const relatedRows = related.results ?? [];
 
   return jsonResponse(
     {
@@ -1251,9 +1252,9 @@ async function handleAdminCategories(request: Request, env: Env, slugParam?: str
     const sortOrder = typeof payload.sort_order === 'number' && payload.sort_order >= 0 ? Math.floor(payload.sort_order) : 0;
     const isPublished = payload.is_published === false ? 0 : 1;
 
-    if (!SLUG_RE.test(slug) || !name || !isValidImageReference(image)) {
+    if (!SLUG_RE.test(slug) || slug === 'all' || !name || !isValidImageReference(image)) {
       return jsonResponse(
-        { detail: 'Provide valid slug (lowercase letters, numbers, hyphens), name, and image path/URL.' },
+        { detail: 'Provide valid slug (lowercase letters, numbers, hyphens; "all" is reserved), name, and image path/URL.' },
         400,
         request,
         env,
@@ -1284,8 +1285,8 @@ async function handleAdminCategories(request: Request, env: Env, slugParam?: str
 
     if (typeof payload.slug === 'string' && payload.slug.trim().toLowerCase() !== slugParam) {
       const nextSlug = payload.slug.trim().toLowerCase();
-      if (!SLUG_RE.test(nextSlug)) {
-        return jsonResponse({ detail: 'Invalid slug format.' }, 400, request, env);
+      if (!SLUG_RE.test(nextSlug) || nextSlug === 'all') {
+        return jsonResponse({ detail: 'Invalid or reserved slug format.' }, 400, request, env);
       }
       updates.push('slug = ?');
       values.push(nextSlug);
@@ -1365,10 +1366,8 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
     const material = typeof payload.material === 'string' ? payload.material.trim() : '';
     const dimensions = typeof payload.dimensions === 'string' ? payload.dimensions.trim() : '';
     const price = typeof payload.price === 'number' && payload.price >= 0 ? Math.floor(payload.price) : -1;
-    const compareAtPrice =
-      typeof payload.compare_at_price === 'number' && payload.compare_at_price > 0
-        ? Math.floor(payload.compare_at_price)
-        : null;
+    // Luxury pricing policy: no discount slash-outs
+    const compareAtPrice = null;
     const stock = typeof payload.stock === 'number' && payload.stock >= 0 ? Math.floor(payload.stock) : 0;
     const image = typeof payload.image === 'string' ? payload.image.trim() : '';
     const imageAlt = typeof payload.image_alt === 'string' ? payload.image_alt.trim() : name;
@@ -1379,13 +1378,20 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
     const isPublished = payload.is_published === false ? 0 : 1;
     const sortOrder = typeof payload.sort_order === 'number' && payload.sort_order >= 0 ? Math.floor(payload.sort_order) : 0;
 
-    if (!SLUG_RE.test(slug) || !categorySlug || !name || price < 0 || !isValidImageReference(image)) {
+    if (!SLUG_RE.test(slug) || !categorySlug || categorySlug === 'all' || !SLUG_RE.test(categorySlug) || !name || price < 0 || !isValidImageReference(image)) {
       return jsonResponse(
         { detail: 'Provide valid slug, category_slug, name, price, and image (/images/..., /media/..., or https://...).' },
         400,
         request,
         env,
       );
+    }
+
+    const existingCategory = await env.DB.prepare('SELECT slug FROM categories WHERE slug = ?')
+      .bind(categorySlug)
+      .first<{ slug: string }>();
+    if (!existingCategory) {
+      return jsonResponse({ detail: `Category "${categorySlug}" does not exist. Select a valid category.` }, 400, request, env);
     }
 
     try {
@@ -1441,8 +1447,23 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
         if (field === 'image' && !isValidImageReference(val)) {
           return jsonResponse({ image: ['Invalid image path or URL.'] }, 400, request, env);
         }
+        if (field === 'category_slug') {
+          const normalizedCat = val.toLowerCase();
+          if (!normalizedCat || normalizedCat === 'all' || !SLUG_RE.test(normalizedCat)) {
+            return jsonResponse({ detail: 'Please select a valid category.' }, 400, request, env);
+          }
+          const existingCat = await env.DB.prepare('SELECT slug FROM categories WHERE slug = ?')
+            .bind(normalizedCat)
+            .first<{ slug: string }>();
+          if (!existingCat) {
+            return jsonResponse({ detail: `Category "${normalizedCat}" does not exist.` }, 400, request, env);
+          }
+          updates.push('category_slug = ?');
+          values.push(normalizedCat);
+          continue;
+        }
         updates.push(`${field} = ?`);
-        values.push(field === 'sku' ? val.toUpperCase() : field === 'category_slug' ? val.toLowerCase() : val);
+        values.push(field === 'sku' ? val.toUpperCase() : val);
       }
     }
     if (typeof payload.price === 'number' && payload.price >= 0) {
@@ -1450,12 +1471,9 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
       values.push(Math.floor(payload.price));
     }
     if ('compare_at_price' in payload) {
-      const cap =
-        typeof payload.compare_at_price === 'number' && payload.compare_at_price > 0
-          ? Math.floor(payload.compare_at_price)
-          : null;
+      // Luxury pricing policy: clear any discount slash-out price
       updates.push('compare_at_price = ?');
-      values.push(cap);
+      values.push(null);
     }
     if (typeof payload.stock === 'number' && payload.stock >= 0) {
       updates.push('stock = ?');
