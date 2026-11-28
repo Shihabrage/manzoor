@@ -3,8 +3,8 @@
 MANZOOR — Luxury women's handbags, fine jewelry, handwoven Jamdani silk scarves, and accessories storefront built with React, TypeScript, Vite, Tailwind CSS, and Cloudflare Workers + D1 + Static Assets.
 
 ## Live Site
-- Storefront: https://manzoor.manzoor-bd.workers.dev
-- Admin Portal: https://manzoor.manzoor-bd.workers.dev/admin
+- Storefront: https://manzoorbd.com (staging: https://manzoor.manzoor-bd.workers.dev)
+- Admin Portal: https://manzoorbd.com/admin
 
 ## Features
 - Dynamic category pages (`/product/{category}`) and product detail pages with related products

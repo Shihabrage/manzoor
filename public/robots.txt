@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://manzoor.manzoor-bd.workers.dev/sitemap.xml
+Sitemap: https://manzoorbd.com/sitemap.xml
