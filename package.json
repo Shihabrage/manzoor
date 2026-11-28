@@ -14,7 +14,9 @@
     "cf:r2:sync:local": "node scripts/upload-r2.mjs",
     "cf:r2:sync:remote": "node scripts/upload-r2.mjs --remote",
     "cf:dev": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
-    "cf:deploy": "npm run build && wrangler deploy"
+    "cf:deploy": "npm run build && wrangler deploy",
+    "cf:release": "npx wrangler d1 migrations apply manzoor-db --remote -y && npm run cf:deploy",
+    "verify": "npm run typecheck && npm run typecheck:worker && npm run build && npx wrangler d1 migrations apply manzoor-db --local -y && npx wrangler deploy --dry-run"
   },
   "dependencies": {
     "lucide-react": "^0.503.0",
