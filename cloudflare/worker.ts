@@ -307,9 +307,8 @@ function stockImageCategory(imageUrl: string): string | null {
   if (!imageUrl.startsWith('/images/products/')) return null;
   const filename = imageUrl.slice('/images/products/'.length).toLowerCase();
   if (filename.startsWith('bag-') || filename === 'hero-emerald-tote.webp') return 'handbags';
-  if (filename.startsWith('jewelry-')) return 'jewelry';
+  if (filename.startsWith('jewelry-') || filename.startsWith('acc-')) return 'jewelry';
   if (filename.startsWith('scarf-')) return 'scarves';
-  if (filename.startsWith('acc-')) return 'accessories';
   return null;
 }
 
