@@ -1,0 +1,3 @@
+{
+  "install": "npm ci --no-audit --no-fund && npx wrangler d1 migrations apply manzoor-db --local -y && ([ -x backend/.venv/bin/pip ] || python3 -m venv backend/.venv) && backend/.venv/bin/pip install --no-input --disable-pip-version-check -r backend/requirements.txt"
+}
