@@ -1277,6 +1277,26 @@ export function AdminPage() {
                   className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
                 />
               </label>
+              <label className="block">
+                Facebook Page URL
+                <input
+                  type="url"
+                  value={brandForm.facebook_url}
+                  onChange={(e) => setBrandForm({ ...brandForm, facebook_url: e.target.value })}
+                  placeholder="https://www.facebook.com/manzoorltd/"
+                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
+                />
+              </label>
+              <label className="block">
+                Instagram URL
+                <input
+                  type="url"
+                  value={brandForm.instagram_url}
+                  onChange={(e) => setBrandForm({ ...brandForm, instagram_url: e.target.value })}
+                  placeholder="https://instagram.com/manzoor.dhaka"
+                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
+                />
+              </label>
               <label className="block sm:col-span-2">
                 Story Body
                 <textarea

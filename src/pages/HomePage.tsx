@@ -312,6 +312,19 @@ export function HomePage() {
                 </p>
               )}
               {brand.studio_address && <p className="text-[#c5c3b6]">{brand.studio_address}</p>}
+              {brand.facebook_url && (
+                <p className="pt-1">
+                  <span className="text-[#9ea79d]">Facebook: </span>
+                  <a
+                    href={brand.facebook_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="border-b border-[#c7a361] pb-0.5 hover:text-[#e3c88f]"
+                  >
+                    facebook.com/manzoorltd
+                  </a>
+                </p>
+              )}
             </div>
           </div>
 

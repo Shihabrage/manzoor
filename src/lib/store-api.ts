@@ -267,7 +267,7 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   delivery_inside_dhaka: 80,
   delivery_outside_dhaka: 150,
   instagram_url: 'https://instagram.com/manzoor.dhaka',
-  facebook_url: 'https://facebook.com/manzoor.dhaka',
+  facebook_url: 'https://www.facebook.com/manzoorltd/',
   studio_address: 'Banani, Dhaka 1213, Bangladesh',
 };
 
