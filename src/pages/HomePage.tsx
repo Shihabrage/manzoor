@@ -83,7 +83,7 @@ export function HomePage() {
           <div className="mt-10 grid gap-3 border-t border-[#315348] pt-5 text-[10px] text-[#c5c3b6] sm:grid-cols-3">
             <div className="flex items-center gap-2">
               <Truck size={15} className="shrink-0 text-[#d0ae68]" />
-              <span>Dhaka ৳{brand.delivery_inside_dhaka} · Nationwide ৳{brand.delivery_outside_dhaka}</span>
+              <span>Nationwide Delivery Across Bangladesh</span>
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck size={15} className="shrink-0 text-[#d0ae68]" />

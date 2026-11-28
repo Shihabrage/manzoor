@@ -257,8 +257,8 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
             <div className="flex items-start gap-2.5">
               <Truck size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
               <span>
-                Inside Dhaka delivery: <strong className="text-[#f3eddf]">{formatBDT(brand.delivery_inside_dhaka)}</strong> (24–48h) ·
-                Outside Dhaka: <strong className="text-[#f3eddf]">{formatBDT(brand.delivery_outside_dhaka)}</strong> (2–4 days)
+                Delivery across <strong className="text-[#f3eddf]">Dhaka</strong> (24–48h) &amp;{' '}
+                <strong className="text-[#f3eddf]">nationwide Bangladesh</strong> (2–4 days).
               </span>
             </div>
             <div className="flex items-start gap-2.5">

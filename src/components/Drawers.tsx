@@ -153,7 +153,7 @@ export function Drawers() {
                   <span className="text-base font-semibold text-[#f3eddf]">{formatBDT(cartSubtotal)}</span>
                 </div>
                 <p className="mt-1 text-[11px] text-[#9ea79d]">
-                  Delivery charge calculated at checkout · COD & bKash accepted
+                  Cash on Delivery &amp; bKash accepted across Bangladesh
                 </p>
                 <button
                   type="button"

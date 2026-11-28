@@ -369,11 +369,7 @@ export function AdminPage() {
     event.preventDefault();
     setNotice('');
     try {
-      await updateAdminBrand(token, {
-        ...brandForm,
-        delivery_inside_dhaka: Number(brandForm.delivery_inside_dhaka),
-        delivery_outside_dhaka: Number(brandForm.delivery_outside_dhaka),
-      });
+      await updateAdminBrand(token, brandForm);
       showToast('Brand & store settings saved');
       await refreshCatalog();
     } catch (err) {
@@ -1261,26 +1257,6 @@ export function AdminPage() {
                 <input
                   value={brandForm.contact_phone}
                   onChange={(e) => setBrandForm({ ...brandForm, contact_phone: e.target.value, whatsapp_number: e.target.value })}
-                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
-                />
-              </label>
-              <label className="block">
-                Delivery Inside Dhaka (৳)
-                <input
-                  type="number"
-                  min={0}
-                  value={brandForm.delivery_inside_dhaka}
-                  onChange={(e) => setBrandForm({ ...brandForm, delivery_inside_dhaka: Number(e.target.value) })}
-                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
-                />
-              </label>
-              <label className="block">
-                Delivery Outside Dhaka (৳)
-                <input
-                  type="number"
-                  min={0}
-                  value={brandForm.delivery_outside_dhaka}
-                  onChange={(e) => setBrandForm({ ...brandForm, delivery_outside_dhaka: Number(e.target.value) })}
                   className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
                 />
               </label>

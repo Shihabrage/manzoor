@@ -19,8 +19,7 @@ export function CheckoutPage() {
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
 
   const bkashNumber = brand.bkash_number || '01762049799';
-  const deliveryCharge = deliveryZone === 'outside_dhaka' ? brand.delivery_outside_dhaka : brand.delivery_inside_dhaka;
-  const grandTotal = cartSubtotal + (cart.length > 0 ? deliveryCharge : 0);
+  const grandTotal = cartSubtotal;
 
   function go(event: MouseEvent<HTMLAnchorElement>, to: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -117,15 +116,7 @@ export function CheckoutPage() {
           </ul>
 
           <div className="mt-5 space-y-1 border-t border-[#24483d] pt-4 text-xs">
-            <div className="flex justify-between text-[#b8b8ac]">
-              <span>Subtotal</span>
-              <span>{formatBDT(confirmedOrder.subtotal)}</span>
-            </div>
-            <div className="flex justify-between text-[#b8b8ac]">
-              <span>Delivery</span>
-              <span>{formatBDT(confirmedOrder.delivery_charge)}</span>
-            </div>
-            <div className="flex justify-between pt-2 text-base font-semibold text-[#e3c88f]">
+            <div className="flex justify-between pt-1 text-base font-semibold text-[#e3c88f]">
               <span>Total</span>
               <span>{formatBDT(confirmedOrder.total)}</span>
             </div>
@@ -227,8 +218,8 @@ export function CheckoutPage() {
                   onChange={(e) => setDeliveryZone(e.target.value as 'inside_dhaka' | 'outside_dhaka')}
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 >
-                  <option value="inside_dhaka">Inside Dhaka ({formatBDT(brand.delivery_inside_dhaka)})</option>
-                  <option value="outside_dhaka">Outside Dhaka ({formatBDT(brand.delivery_outside_dhaka)})</option>
+                  <option value="inside_dhaka">Inside Dhaka</option>
+                  <option value="outside_dhaka">Outside Dhaka</option>
                 </select>
               </label>
               <label className="text-[10px] uppercase tracking-[.14em] text-[#d0cbbb] sm:col-span-2">
@@ -391,14 +382,6 @@ export function CheckoutPage() {
           </ul>
 
           <div className="mt-5 space-y-2 text-xs">
-            <div className="flex justify-between text-[#c5c3b6]">
-              <span>Subtotal</span>
-              <span>{formatBDT(cartSubtotal)}</span>
-            </div>
-            <div className="flex justify-between text-[#c5c3b6]">
-              <span>Delivery ({deliveryZone === 'inside_dhaka' ? 'Inside Dhaka' : 'Outside Dhaka'})</span>
-              <span>{formatBDT(deliveryCharge)}</span>
-            </div>
             <div className="flex justify-between border-t border-[#24483d] pt-3 text-base font-semibold text-[#e3c88f]">
               <span>Total</span>
               <span>{formatBDT(grandTotal)}</span>

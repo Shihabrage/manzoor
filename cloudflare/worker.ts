@@ -627,11 +627,8 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
   }
 
   const subtotal = resolvedItems.reduce((sum, entry) => sum + entry.line_total, 0);
-  const deliveryCharge =
-    deliveryZone === 'outside_dhaka'
-      ? (brand?.delivery_outside_dhaka ?? 150)
-      : (brand?.delivery_inside_dhaka ?? 80);
-  const total = subtotal + deliveryCharge;
+  const deliveryCharge = 0;
+  const total = subtotal;
   const orderNumber = generateOrderNumber();
   const paymentStatus = paymentMethod === 'bkash' ? 'pending_verification' : 'unpaid';
 
