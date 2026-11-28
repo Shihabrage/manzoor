@@ -303,7 +303,40 @@ function parseGallery(raw: string, fallback: string): string[] {
   return fallback ? [fallback] : [];
 }
 
+function stockImageCategory(imageUrl: string): string | null {
+  if (!imageUrl.startsWith('/images/products/')) return null;
+  const filename = imageUrl.slice('/images/products/'.length).toLowerCase();
+  if (filename.startsWith('bag-') || filename === 'hero-emerald-tote.webp') return 'handbags';
+  if (filename.startsWith('jewelry-')) return 'jewelry';
+  if (filename.startsWith('scarf-')) return 'scarves';
+  if (filename.startsWith('acc-')) return 'accessories';
+  return null;
+}
+
+function validateCategoryImages(categorySlug: string, images: string[]): string | null {
+  const normalizedCategory = categorySlug.trim().toLowerCase();
+  for (const img of images) {
+    const owner = stockImageCategory(img);
+    if (owner && owner !== normalizedCategory) {
+      return `Stock image "${img}" belongs to "${owner}" and cannot be assigned to a "${normalizedCategory}" product.`;
+    }
+  }
+  return null;
+}
+
 function formatProduct(row: ProductRow) {
+  const normalizedCategory = row.category_slug.trim().toLowerCase();
+  const parsedGallery = parseGallery(row.gallery_json, row.image);
+  const safeGallery = parsedGallery.filter((img) => {
+    const owner = stockImageCategory(img);
+    return !owner || owner === normalizedCategory;
+  });
+  const primaryOwner = stockImageCategory(row.image);
+  const safeImage =
+    primaryOwner && primaryOwner !== normalizedCategory
+      ? (safeGallery[0] ?? row.image)
+      : row.image;
+
   return {
     id: row.id,
     slug: row.slug,
@@ -318,9 +351,9 @@ function formatProduct(row: ProductRow) {
     price: row.price,
     compare_at_price: null,
     stock: row.stock,
-    image: row.image,
+    image: safeImage,
     image_alt: row.image_alt,
-    gallery: parseGallery(row.gallery_json, row.image),
+    gallery: safeGallery.length ? safeGallery : safeImage ? [safeImage] : [],
     is_featured: Boolean(row.is_featured),
     is_published: Boolean(row.is_published),
     sort_order: row.sort_order,
@@ -1394,6 +1427,11 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
       return jsonResponse({ detail: `Category "${categorySlug}" does not exist. Select a valid category.` }, 400, request, env);
     }
 
+    const imageCategoryError = validateCategoryImages(categorySlug, [image, ...gallery]);
+    if (imageCategoryError) {
+      return jsonResponse({ detail: imageCategoryError }, 400, request, env);
+    }
+
     try {
       await env.DB.prepare(
         `INSERT INTO products (
@@ -1438,14 +1476,27 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
   }
 
   if (request.method === 'PUT' && slugParam) {
+    const existingProduct = await env.DB.prepare('SELECT category_slug, image, gallery_json FROM products WHERE slug = ?')
+      .bind(slugParam)
+      .first<{ category_slug: string; image: string; gallery_json: string }>();
+    if (!existingProduct) {
+      return jsonResponse({ detail: 'Product not found.' }, 404, request, env);
+    }
+
     const updates: string[] = [];
     const values: unknown[] = [];
+    let effectiveCategory = existingProduct.category_slug;
+    let effectiveImage = existingProduct.image;
+    let effectiveGallery = parseGallery(existingProduct.gallery_json, existingProduct.image);
 
     for (const field of ['sku', 'category_slug', 'name', 'subtitle', 'description', 'material', 'dimensions', 'image', 'image_alt'] as const) {
       if (typeof payload[field] === 'string') {
         const val = payload[field].trim();
-        if (field === 'image' && !isValidImageReference(val)) {
-          return jsonResponse({ image: ['Invalid image path or URL.'] }, 400, request, env);
+        if (field === 'image') {
+          if (!isValidImageReference(val)) {
+            return jsonResponse({ image: ['Invalid image path or URL.'] }, 400, request, env);
+          }
+          effectiveImage = val;
         }
         if (field === 'category_slug') {
           const normalizedCat = val.toLowerCase();
@@ -1458,6 +1509,7 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
           if (!existingCat) {
             return jsonResponse({ detail: `Category "${normalizedCat}" does not exist.` }, 400, request, env);
           }
+          effectiveCategory = normalizedCat;
           updates.push('category_slug = ?');
           values.push(normalizedCat);
           continue;
@@ -1471,7 +1523,7 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
       values.push(Math.floor(payload.price));
     }
     if ('compare_at_price' in payload) {
-      // Luxury pricing policy: clear any discount slash-out price
+      // Luxury pricing policy: clear any legacy compare-at price
       updates.push('compare_at_price = ?');
       values.push(null);
     }
@@ -1493,8 +1545,14 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
     }
     if (Array.isArray(payload.gallery)) {
       const valid = payload.gallery.filter((item): item is string => typeof item === 'string' && isValidImageReference(item));
+      effectiveGallery = valid;
       updates.push('gallery_json = ?');
       values.push(JSON.stringify(valid));
+    }
+
+    const imageCategoryError = validateCategoryImages(effectiveCategory, [effectiveImage, ...effectiveGallery]);
+    if (imageCategoryError) {
+      return jsonResponse({ detail: imageCategoryError }, 400, request, env);
     }
 
     if (!updates.length) return jsonResponse({ detail: 'No fields to update.' }, 400, request, env);
