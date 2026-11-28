@@ -59,7 +59,7 @@ export function Footer() {
           <ul className="space-y-2 text-[12px] text-[#c5c3b6]">
             <li>
               <a href="/checkout" onClick={(e) => go(e, '/checkout')} className="transition hover:text-[#e3c88f]">
-                Checkout (COD & bKash)
+                Checkout (COD, bKash &amp; International)
               </a>
             </li>
             <li>

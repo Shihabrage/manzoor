@@ -87,7 +87,7 @@ export function HomePage() {
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck size={15} className="shrink-0 text-[#d0ae68]" />
-              <span>Cash on Delivery & bKash</span>
+              <span>COD, bKash &amp; International Payment</span>
             </div>
             <div className="flex items-center gap-2">
               <Sparkles size={15} className="shrink-0 text-[#d0ae68]" />

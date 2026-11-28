@@ -248,7 +248,7 @@ export const AVAILABLE_PRODUCT_IMAGES = [
 
 export const DEFAULT_BRAND_CONTENT: BrandContent = {
   key: 'home',
-  announcement: 'Complimentary gift wrapping across Bangladesh · bKash & Cash on Delivery',
+  announcement: 'National & International Delivery · COD, bKash & International Payment',
   bangla_tagline: 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য',
   hero_eyebrow: 'The MANZOOR collection · Dhaka',
   hero_title: 'The art of carrying',
