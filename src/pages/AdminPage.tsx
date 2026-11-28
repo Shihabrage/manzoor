@@ -888,7 +888,7 @@ export function AdminPage() {
                 </label>
                 <label className="block sm:col-span-2">
                   Atelier Price (BDT ৳) *{' '}
-                  <span className="text-[10px] text-[#9ea79d]">(Luxury tier · no discount slash-outs)</span>
+                  <span className="text-[10px] text-[#9ea79d]">(Luxury atelier price)</span>
                   <input
                     required
                     type="number"

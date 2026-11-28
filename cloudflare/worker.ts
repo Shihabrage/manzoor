@@ -316,7 +316,7 @@ function formatProduct(row: ProductRow) {
     material: row.material,
     dimensions: row.dimensions,
     price: row.price,
-    compare_at_price: row.compare_at_price,
+    compare_at_price: null,
     stock: row.stock,
     image: row.image,
     image_alt: row.image_alt,

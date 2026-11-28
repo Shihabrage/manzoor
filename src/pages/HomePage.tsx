@@ -276,7 +276,7 @@ export function HomePage() {
               <div>
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Enduring Value</p>
                 <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
-                  Small-batch Dhaka atelier pricing with no seasonal markdowns or discount slash-outs.
+                  Small-batch Dhaka atelier pricing reflecting permanent craft and enduring value.
                 </p>
               </div>
               <div>

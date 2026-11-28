@@ -261,7 +261,7 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   collection_description: 'Explore our four signature houses—crafted in small batches from heirloom materials and backed by complimentary lifetime atelier care.',
   story_eyebrow: 'Our point of view',
   story_heading: 'Beautifully made. Unmistakably yours.',
-  story_body: 'MANZOOR is a Dhaka luxury house devoted to permanence: full-grain Italian and Tuscan leathers, heavy 18k gold vermeil over sterling silver, and Narayanganj pit-loom Jamdani silk. We never discount our craft; every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime atelier care.',
+  story_body: 'MANZOOR is a Dhaka luxury house devoted to permanence: full-grain Italian and Tuscan leathers, heavy 18k gold vermeil over sterling silver, and Narayanganj pit-loom Jamdani silk. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime atelier care.',
   story_image: '/images/products/scarf-jamdani-silk.webp',
   story_image_alt: 'Handwoven deep wine and antique gold Jamdani silk scarf',
   contact_heading: 'The finest details speak softly.',
