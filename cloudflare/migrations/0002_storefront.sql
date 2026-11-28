@@ -9,7 +9,7 @@ ALTER TABLE brand_content ADD COLUMN whatsapp_number TEXT NOT NULL DEFAULT '0176
 ALTER TABLE brand_content ADD COLUMN delivery_inside_dhaka INTEGER NOT NULL DEFAULT 80;
 ALTER TABLE brand_content ADD COLUMN delivery_outside_dhaka INTEGER NOT NULL DEFAULT 150;
 ALTER TABLE brand_content ADD COLUMN instagram_url TEXT NOT NULL DEFAULT 'https://instagram.com/manzoor.dhaka';
-ALTER TABLE brand_content ADD COLUMN facebook_url TEXT NOT NULL DEFAULT 'https://www.facebook.com/manzoorltd/';
+ALTER TABLE brand_content ADD COLUMN facebook_url TEXT NOT NULL DEFAULT 'https://www.facebook.com/manzoorbdltd/';
 ALTER TABLE brand_content ADD COLUMN studio_address TEXT NOT NULL DEFAULT 'Banani, Dhaka 1213, Bangladesh';
 
 UPDATE brand_content

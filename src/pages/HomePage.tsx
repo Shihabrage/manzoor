@@ -321,7 +321,7 @@ export function HomePage() {
                     rel="noreferrer"
                     className="border-b border-[#c7a361] pb-0.5 hover:text-[#e3c88f]"
                   >
-                    facebook.com/manzoorltd
+                    facebook.com/manzoorbdltd
                   </a>
                 </p>
               )}

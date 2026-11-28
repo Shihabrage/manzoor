@@ -1283,7 +1283,7 @@ export function AdminPage() {
                   type="url"
                   value={brandForm.facebook_url}
                   onChange={(e) => setBrandForm({ ...brandForm, facebook_url: e.target.value })}
-                  placeholder="https://www.facebook.com/manzoorltd/"
+                  placeholder="https://www.facebook.com/manzoorbdltd/"
                   className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
                 />
               </label>
