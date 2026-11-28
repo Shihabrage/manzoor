@@ -53,10 +53,15 @@ npx wrangler secret put ADMIN_API_TOKEN
 
 ### Step E — Build & Deploy
 ```powershell
-npm run cf:deploy
+npm run cf:release
 ```
 
-This builds `dist/public` and deploys the frontend static assets, Workers API, D1 binding, and R2 binding together to Cloudflare.
+`npm run cf:release` applies any pending remote D1 migrations and deploys `dist/public` static assets, Workers API, and bindings together to Cloudflare. You can also run `npm run cf:deploy` if migrations are already applied.
+
+### Automated Deployment on Push to `main` (GitHub Actions)
+`.github/workflows/frontend.yml` verifies every push and pull request across all project files (TypeScript, Vite build, local D1 migrations, Wrangler dry-run, and Django backend tests) and automatically runs remote D1 migrations + `npm run cf:deploy` on pushes to `main` once you add these repository secrets under **GitHub → Settings → Secrets and variables → Actions**:
+- `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** permissions.
+- `CLOUDFLARE_ACCOUNT_ID` — (Optional) Your Cloudflare Account ID if your token spans multiple accounts.
 
 ### Optional: Hosting Frontend Separately on Cloudflare Pages
 If you prefer connecting GitHub directly to **Cloudflare Pages** for the frontend:
