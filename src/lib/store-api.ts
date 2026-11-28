@@ -258,10 +258,10 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   hero_image_alt: 'Deep emerald structured calfskin leather handbag on travertine stone',
   collection_eyebrow: 'Curated by category',
   collection_heading: 'Shop the collection',
-  collection_description: 'Explore our four signature houses—each crafted for enduring elegance and everyday grace.',
+  collection_description: 'Explore our four signature houses—crafted in small batches from heirloom materials and backed by complimentary lifetime atelier care.',
   story_eyebrow: 'Our point of view',
   story_heading: 'Beautifully made. Unmistakably yours.',
-  story_body: 'MANZOOR is a study in considered design: expressive forms, tactile materials, and the small details that make a piece feel personal. Rooted in Bangladesh and open to the world, our philosophy is simple—choose with care, and keep what you love.',
+  story_body: 'MANZOOR is a Dhaka luxury house devoted to permanence: full-grain Italian and Tuscan leathers, heavy 18k gold vermeil over sterling silver, and Narayanganj pit-loom Jamdani silk. We never discount our craft; every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime atelier care.',
   story_image: '/images/products/scarf-jamdani-silk.webp',
   story_image_alt: 'Handwoven deep wine and antique gold Jamdani silk scarf',
   contact_heading: 'The finest details speak softly.',
@@ -349,7 +349,12 @@ export const getProducts = (params?: { category?: string; featured?: boolean; se
   const qs = sp.toString();
   return request<Product[]>(`/products/${qs ? `?${qs}` : ''}`);
 };
-export const getProductDetail = (slug: string) => request<ProductDetailResponse>(`/products/${encodeURIComponent(slug)}/`);
+export const getProductDetail = (slug: string, category?: string) => {
+  const sp = new URLSearchParams();
+  if (category && category !== 'all') sp.set('category', category);
+  const qs = sp.toString();
+  return request<ProductDetailResponse>(`/products/${encodeURIComponent(slug)}/${qs ? `?${qs}` : ''}`);
+};
 export const createOrder = (payload: CreateOrderPayload) =>
   request<OrderRecord>('/orders/', { method: 'POST', body: JSON.stringify(payload) });
 export const getCustomerMessages = (phone: string) =>

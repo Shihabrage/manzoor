@@ -1,10 +1,10 @@
-import { ArrowLeft, Check, ChevronRight, Heart, Minus, Plus, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Heart, Minus, Plus, ShieldCheck, ShoppingBag, Sparkles, Truck } from 'lucide-react';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
 import { formatBDT, getProductDetail, resolveMediaUrl, type Product, type ProductDetailResponse } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
-export function ProductDetailPage({ productSlug }: { categorySlug: string; productSlug: string }) {
+export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug: string; productSlug: string }) {
   const { navigate, brand, addToCart, toggleWishlist, isWishlisted } = useStore();
   const [data, setData] = useState<ProductDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -12,15 +12,38 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
   const [activeImage, setActiveImage] = useState('');
   const [qty, setQty] = useState(1);
 
+  const requestedCategory = categorySlug.trim().toLowerCase();
+
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
+    setData(null);
     setQty(1);
-    getProductDetail(productSlug)
+
+    const enforceCategory = requestedCategory && requestedCategory !== 'all' ? requestedCategory : undefined;
+
+    getProductDetail(productSlug, enforceCategory)
       .then((res) => {
         if (!active) return;
-        setData(res);
+        const actualCategory = res.product.category_slug.trim().toLowerCase();
+        if (enforceCategory && actualCategory !== enforceCategory) {
+          setError('This piece does not belong to this category.');
+          setData(null);
+          return;
+        }
+
+        const canonicalPath = `/product/${res.product.category_slug}/${res.product.slug}`;
+        if (window.location.pathname !== canonicalPath) {
+          window.history.replaceState({}, '', canonicalPath);
+        }
+
+        const isolatedRelated = (res.related_products ?? []).filter(
+          (rel) =>
+            rel.category_slug.trim().toLowerCase() === actualCategory && rel.slug !== res.product.slug,
+        );
+
+        setData({ ...res, related_products: isolatedRelated });
         setActiveImage(res.product.image);
       })
       .catch((err) => {
@@ -33,7 +56,7 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
     return () => {
       active = false;
     };
-  }, [productSlug]);
+  }, [requestedCategory, productSlug]);
 
   function go(event: MouseEvent<HTMLAnchorElement>, to: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -57,17 +80,30 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
   }
 
   if (error || !data) {
+    const returnHref =
+      requestedCategory && requestedCategory !== 'all' ? `/product/${requestedCategory}` : '/product/all';
     return (
       <div className="mx-auto max-w-xl px-5 py-20 text-center">
         <h1 className="serif text-4xl">Piece not found</h1>
         <p className="mt-3 text-sm text-[#b8b8ac]">{error || 'This product may have been archived.'}</p>
-        <a
-          href="/product/all"
-          onClick={(e) => go(e, '/product/all')}
-          className="mt-6 inline-flex items-center gap-2 border border-[#d3b46e] bg-[#d3b46e] px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#031c17]"
-        >
-          <ArrowLeft size={14} /> Return to Collection
-        </a>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={returnHref}
+            onClick={(e) => go(e, returnHref)}
+            className="inline-flex items-center gap-2 border border-[#d3b46e] bg-[#d3b46e] px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#031c17]"
+          >
+            <ArrowLeft size={14} /> Return to Collection
+          </a>
+          {returnHref !== '/product/all' && (
+            <a
+              href="/product/all"
+              onClick={(e) => go(e, '/product/all')}
+              className="inline-flex items-center gap-2 border border-[#315348] bg-[#082f26] px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#f1e7d2] hover:border-[#d3b46e]"
+            >
+              Browse All Creations
+            </a>
+          )}
+        </div>
       </div>
     );
   }
@@ -75,8 +111,10 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
   const product: Product = data.product;
   const gallery = product.gallery.length ? product.gallery : [product.image];
   const wishlisted = isWishlisted(product.slug);
-  const hasDiscount = Boolean(product.compare_at_price && product.compare_at_price > product.price);
   const outOfStock = product.stock <= 0;
+  const relatedProducts = data.related_products.filter(
+    (rel) => rel.category_slug.trim().toLowerCase() === product.category_slug.trim().toLowerCase() && rel.slug !== product.slug,
+  );
 
   return (
     <div className="mx-auto max-w-[1440px] px-5 py-8 sm:px-8 sm:py-12 lg:px-12">
@@ -109,11 +147,6 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
               height={1146}
               className="h-full w-full object-cover"
             />
-            {hasDiscount && (
-              <span className="absolute left-4 top-4 bg-[#d3b46e] px-3 py-1 text-[10px] font-semibold uppercase tracking-[.14em] text-[#031c17]">
-                Save {formatBDT(product.compare_at_price! - product.price)}
-              </span>
-            )}
           </div>
 
           {gallery.length > 1 && (
@@ -160,9 +193,9 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
 
           <div className="mt-5 flex flex-wrap items-baseline gap-3 border-y border-[#24483d] py-4">
             <span className="text-2xl font-semibold text-[#f3eddf]">{formatBDT(product.price)}</span>
-            {hasDiscount && (
-              <span className="text-sm text-[#8d9c92] line-through">{formatBDT(product.compare_at_price!)}</span>
-            )}
+            <span className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">
+              Atelier Direct · Heirloom Value
+            </span>
             <span
               className={`ml-auto inline-flex items-center gap-1 text-[10px] uppercase tracking-[.14em] ${
                 outOfStock ? 'text-[#f0a69b]' : 'text-[#b9d9ba]'
@@ -175,20 +208,26 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
 
           <p className="mt-5 text-[13px] leading-[1.9] text-[#d0cbbb]">{product.description}</p>
 
-          {/* Specifications */}
-          <dl className="mt-6 grid gap-3 border border-[#24483d] bg-[#082f26] p-4 text-xs sm:grid-cols-2">
+          {/* Heirloom Material, Specifications & Lifetime Care */}
+          <dl className="mt-6 grid gap-4 border border-[#24483d] bg-[#082f26] p-4 text-xs sm:grid-cols-2">
             {product.material && (
               <div>
-                <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Material & Craft</dt>
-                <dd className="mt-1 text-[#e8e3d8]">{product.material}</dd>
+                <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Heirloom Material &amp; Craft</dt>
+                <dd className="mt-1 leading-relaxed text-[#e8e3d8]">{product.material}</dd>
               </div>
             )}
             {product.dimensions && (
               <div>
                 <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Dimensions</dt>
-                <dd className="mt-1 text-[#e8e3d8]">{product.dimensions}</dd>
+                <dd className="mt-1 leading-relaxed text-[#e8e3d8]">{product.dimensions}</dd>
               </div>
             )}
+            <div className="border-t border-[#24483d] pt-3 sm:col-span-2">
+              <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Lifetime Atelier Care</dt>
+              <dd className="mt-1 leading-relaxed text-[#d0cbbb]">
+                Every MANZOOR piece is crafted for permanence and arrives in archival presentation packaging with complimentary lifetime conditioning, hardware or finish care, and preservation guidance from our Dhaka atelier.
+              </dd>
+            </div>
           </dl>
 
           {/* Quantity + Buttons */}
@@ -252,8 +291,14 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
             </button>
           )}
 
-          {/* Delivery & Payment Info */}
+          {/* Delivery, Care & Payment Info */}
           <div className="mt-7 space-y-2.5 border-t border-[#24483d] pt-5 text-xs text-[#c5c3b6]">
+            <div className="flex items-start gap-2.5">
+              <Sparkles size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
+              <span>
+                <strong className="text-[#f3eddf]">Complimentary Lifetime Atelier Care</strong> &amp; archival dust bag / keepsake presentation.
+              </span>
+            </div>
             <div className="flex items-start gap-2.5">
               <Truck size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
               <span>
@@ -272,12 +317,14 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
         </div>
       </div>
 
-      {/* Related Products Section */}
-      {data.related_products.length > 0 && (
+      {/* Same-Category Related Products Section */}
+      {relatedProducts.length > 0 && (
         <section className="mt-16 border-t border-[#24483d] pt-12" aria-labelledby="related-heading">
           <div className="mb-8 flex items-end justify-between gap-4">
             <div>
-              <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">You may also appreciate</p>
+              <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">
+                More from {product.category_name}
+              </p>
               <h2 id="related-heading" className="serif mt-2 text-[34px] leading-none sm:text-[44px]">
                 Related creations
               </h2>
@@ -287,12 +334,12 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
               onClick={(e) => go(e, `/product/${product.category_slug}`)}
               className="text-[10px] font-semibold uppercase tracking-[.15em] text-[#e3c88f] hover:text-white"
             >
-              More in {product.category_name}
+              View all {product.category_name}
             </a>
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {data.related_products.map((rel) => (
+            {relatedProducts.map((rel) => (
               <ProductCard key={rel.slug} product={rel} />
             ))}
           </div>

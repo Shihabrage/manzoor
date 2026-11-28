@@ -7,7 +7,6 @@ export function ProductCard({ product }: { product: Product }) {
   const { navigate, addToCart, toggleWishlist, isWishlisted } = useStore();
   const detailHref = `/product/${product.category_slug}/${product.slug}`;
   const wishlisted = isWishlisted(product.slug);
-  const hasDiscount = Boolean(product.compare_at_price && product.compare_at_price > product.price);
   const outOfStock = product.stock <= 0;
 
   function openDetail(event: MouseEvent<HTMLAnchorElement>) {
@@ -32,11 +31,6 @@ export function ProductCard({ product }: { product: Product }) {
         </a>
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col gap-1.5">
-          {hasDiscount && (
-            <span className="bg-[#d3b46e] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[.14em] text-[#031c17]">
-              Save {Math.round(((product.compare_at_price! - product.price) / product.compare_at_price!) * 100)}%
-            </span>
-          )}
           {outOfStock && (
             <span className="bg-[#3b1c1c] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[.14em] text-[#f5d0cb]">
               Sold Out
@@ -76,9 +70,6 @@ export function ProductCard({ product }: { product: Product }) {
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#24483d] pt-3">
           <div className="flex items-baseline gap-2">
             <span className="text-[14px] font-semibold text-[#f3eddf]">{formatBDT(product.price)}</span>
-            {hasDiscount && (
-              <span className="text-[11px] text-[#8d9a90] line-through">{formatBDT(product.compare_at_price!)}</span>
-            )}
           </div>
 
           <button
