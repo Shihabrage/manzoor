@@ -27,6 +27,7 @@ export type BrandContent = {
   instagram_url: string;
   facebook_url: string;
   studio_address: string;
+  international_payment_info?: string;
   updated_at?: string;
 };
 
@@ -83,12 +84,14 @@ export type CreateOrderPayload = {
   customer_name: string;
   customer_phone: string;
   customer_email?: string;
-  delivery_zone: 'inside_dhaka' | 'outside_dhaka';
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka' | 'international';
+  country?: string;
   shipping_address: string;
   order_note?: string;
-  payment_method: 'cod' | 'bkash';
+  payment_method: 'cod' | 'bkash' | 'international';
   bkash_sender?: string;
   bkash_trx_id?: string;
+  payment_reference?: string;
   items: OrderItemInput[];
 };
 
@@ -109,13 +112,15 @@ export type OrderRecord = {
   customer_name: string;
   customer_phone: string;
   customer_email?: string;
-  delivery_zone: 'inside_dhaka' | 'outside_dhaka';
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka' | 'international';
+  country?: string;
   shipping_address: string;
   order_note?: string;
-  payment_method: 'cod' | 'bkash';
+  payment_method: 'cod' | 'bkash' | 'international';
   bkash_number?: string;
   bkash_sender: string;
   bkash_trx_id: string;
+  payment_reference?: string;
   payment_status: 'unpaid' | 'pending_verification' | 'verified' | 'refunded';
   status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
   subtotal: number;
@@ -172,6 +177,7 @@ export type AdminStats = {
     pending: number;
     cod: number;
     bkash: number;
+    international?: number;
     average_order_value: number;
   };
   orders: {
@@ -269,6 +275,8 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   instagram_url: 'https://instagram.com/manzoor.dhaka',
   facebook_url: 'https://www.facebook.com/manzoorbdltd/',
   studio_address: 'Banani, Dhaka 1213, Bangladesh',
+  international_payment_info:
+    'International Card, Bank Wire (SWIFT), Wise & Payoneer accepted. Place your order below and our concierge will send your secure payment link via WhatsApp (+8801762049799) or email—or enter your transfer reference if already paid.',
 };
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');

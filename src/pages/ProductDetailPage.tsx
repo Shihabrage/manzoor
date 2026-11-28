@@ -263,8 +263,9 @@ export function ProductDetailPage({ productSlug }: { categorySlug: string; produ
             <div className="flex items-start gap-2.5">
               <ShieldCheck size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
               <span>
-                Pay via <strong className="text-[#f3eddf]">Cash on Delivery</strong> or{' '}
-                <strong className="text-[#f3eddf]">bKash Send Money ({brand.bkash_number})</strong> with TrxID verification.
+                Pay via <strong className="text-[#f3eddf]">Cash on Delivery</strong>,{' '}
+                <strong className="text-[#f3eddf]">bKash ({brand.bkash_number})</strong>, or{' '}
+                <strong className="text-[#f3eddf]">International Payment</strong>.
               </span>
             </div>
           </div>

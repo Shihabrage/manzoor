@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckCircle2, Copy, CreditCard, ShieldCheck, Truck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, CreditCard, Globe, ShieldCheck, Truck } from 'lucide-react';
 import { useState, type FormEvent, type MouseEvent } from 'react';
 import { createOrder, formatBDT, resolveMediaUrl, type OrderRecord } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
@@ -8,18 +8,27 @@ export function CheckoutPage() {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
-  const [deliveryZone, setDeliveryZone] = useState<'inside_dhaka' | 'outside_dhaka'>('inside_dhaka');
+  const [deliveryZone, setDeliveryZone] = useState<'inside_dhaka' | 'outside_dhaka' | 'international'>('inside_dhaka');
+  const [country, setCountry] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
   const [orderNote, setOrderNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'bkash'>('cod');
+  const [paymentMethod, setPaymentMethod] = useState<'cod' | 'bkash' | 'international'>('cod');
   const [bkashSender, setBkashSender] = useState('');
   const [bkashTrxId, setBkashTrxId] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
 
   const bkashNumber = brand.bkash_number || '01762049799';
   const grandTotal = cartSubtotal;
+
+  function handleZoneChange(nextZone: 'inside_dhaka' | 'outside_dhaka' | 'international') {
+    setDeliveryZone(nextZone);
+    if (nextZone === 'international' && paymentMethod === 'cod') {
+      setPaymentMethod('international');
+    }
+  }
 
   function go(event: MouseEvent<HTMLAnchorElement>, to: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -47,11 +56,13 @@ export function CheckoutPage() {
         customer_phone: customerPhone,
         customer_email: customerEmail || undefined,
         delivery_zone: deliveryZone,
+        country: deliveryZone === 'international' ? country : 'Bangladesh',
         shipping_address: shippingAddress,
         order_note: orderNote || undefined,
         payment_method: paymentMethod,
         bkash_sender: paymentMethod === 'bkash' ? bkashSender : undefined,
         bkash_trx_id: paymentMethod === 'bkash' ? bkashTrxId : undefined,
+        payment_reference: paymentMethod === 'international' ? paymentReference || undefined : undefined,
         items: cart.map((item) => ({ slug: item.slug, quantity: item.quantity })),
       });
       setConfirmedOrder(order);
@@ -78,7 +89,9 @@ export function CheckoutPage() {
             Your order <strong className="text-[#f3eddf]">{confirmedOrder.order_number}</strong> has been received by our Dhaka atelier.
             {confirmedOrder.payment_method === 'bkash'
               ? ` Our team is verifying your bKash TrxID (${confirmedOrder.bkash_trx_id}) and will confirm shortly.`
-              : ' Please keep the exact amount ready for Cash on Delivery.'}
+              : confirmedOrder.payment_method === 'international'
+                ? ' Our international concierge will contact you on WhatsApp/Email with your secure payment confirmation and international dispatch details.'
+                : ' Please keep the exact amount ready for Cash on Delivery.'}
           </p>
 
           <dl className="mt-6 grid gap-3 border-y border-[#24483d] py-5 text-xs sm:grid-cols-2">
@@ -91,16 +104,21 @@ export function CheckoutPage() {
               <dd className="mt-1 font-semibold">
                 {confirmedOrder.payment_method === 'bkash'
                   ? `bKash Send Money (TrxID: ${confirmedOrder.bkash_trx_id})`
-                  : 'Cash on Delivery (COD)'}
+                  : confirmedOrder.payment_method === 'international'
+                    ? `International Payment${confirmedOrder.payment_reference ? ` (Ref: ${confirmedOrder.payment_reference})` : ''}`
+                    : 'Cash on Delivery (COD)'}
               </dd>
             </div>
             <div>
-              <dt className="text-[#9ea79d]">Mobile</dt>
+              <dt className="text-[#9ea79d]">Phone / WhatsApp</dt>
               <dd className="mt-1">{confirmedOrder.customer_phone}</dd>
             </div>
             <div>
               <dt className="text-[#9ea79d]">Delivery Address</dt>
-              <dd className="mt-1">{confirmedOrder.shipping_address}</dd>
+              <dd className="mt-1">
+                {confirmedOrder.shipping_address}
+                {confirmedOrder.country && confirmedOrder.country !== 'Bangladesh' ? `, ${confirmedOrder.country}` : ''}
+              </dd>
             </div>
           </dl>
 
@@ -170,7 +188,7 @@ export function CheckoutPage() {
       </a>
 
       <h1 className="serif text-[40px] leading-none sm:text-[52px]">Checkout</h1>
-      <p className="mt-2 text-xs text-[#b8b8ac]">Cash on Delivery & bKash Send Money across Bangladesh</p>
+      <p className="mt-2 text-xs text-[#b8b8ac]">National &amp; International Delivery · Cash on Delivery, bKash &amp; International Payment</p>
 
       <div className="mt-8 grid gap-10 lg:grid-cols-[1.25fr_.75fr]">
         {/* Checkout Form */}
@@ -215,13 +233,27 @@ export function CheckoutPage() {
                 Delivery Area *
                 <select
                   value={deliveryZone}
-                  onChange={(e) => setDeliveryZone(e.target.value as 'inside_dhaka' | 'outside_dhaka')}
+                  onChange={(e) => handleZoneChange(e.target.value as 'inside_dhaka' | 'outside_dhaka' | 'international')}
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 >
-                  <option value="inside_dhaka">Inside Dhaka</option>
-                  <option value="outside_dhaka">Outside Dhaka</option>
+                  <option value="inside_dhaka">Inside Dhaka (Bangladesh)</option>
+                  <option value="outside_dhaka">Outside Dhaka (Bangladesh)</option>
+                  <option value="international">International Delivery (Worldwide)</option>
                 </select>
               </label>
+              {deliveryZone === 'international' && (
+                <label className="text-[10px] uppercase tracking-[.14em] text-[#d0cbbb] sm:col-span-2">
+                  Destination Country *
+                  <input
+                    required
+                    maxLength={80}
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value)}
+                    placeholder="e.g. United Kingdom, United States, UAE, Canada, Australia"
+                    className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
+                  />
+                </label>
+              )}
               <label className="text-[10px] uppercase tracking-[.14em] text-[#d0cbbb] sm:col-span-2">
                 Full Shipping Address *
                 <textarea
@@ -251,11 +283,12 @@ export function CheckoutPage() {
           {/* 2. Payment Method */}
           <div className="border border-[#24483d] bg-[#082f26] p-6">
             <h2 className="serif text-2xl text-[#f3eddf]">2. Payment Method</h2>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <div className="mt-5 grid gap-4 sm:grid-cols-3">
               <button
                 type="button"
+                disabled={deliveryZone === 'international'}
                 onClick={() => setPaymentMethod('cod')}
-                className={`flex items-start gap-3 border p-4 text-left transition ${
+                className={`flex items-start gap-3 border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
                   paymentMethod === 'cod'
                     ? 'border-[#d3b46e] bg-[#0e3e32]'
                     : 'border-[#315348] bg-[#041f19] hover:border-[#6a8a7d]'
@@ -265,7 +298,9 @@ export function CheckoutPage() {
                 <div>
                   <p className="text-sm font-semibold text-[#f3eddf]">Cash on Delivery</p>
                   <p className="mt-1 text-[11px] text-[#b8b8ac]">
-                    Pay in cash when our rider delivers your package.
+                    {deliveryZone === 'international'
+                      ? 'Available inside Bangladesh only.'
+                      : 'Pay in cash when your package arrives.'}
                   </p>
                 </div>
               </button>
@@ -283,11 +318,74 @@ export function CheckoutPage() {
                 <div>
                   <p className="text-sm font-semibold text-[#f3eddf]">bKash Send Money</p>
                   <p className="mt-1 text-[11px] text-[#d9c7cf]">
-                    Send <strong className="text-white">{formatBDT(grandTotal)}</strong> to <strong className="text-white">{bkashNumber}</strong> & enter TrxID.
+                    Send <strong className="text-white">{formatBDT(grandTotal)}</strong> to <strong className="text-white">{bkashNumber}</strong> &amp; enter TrxID.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('international')}
+                className={`flex items-start gap-3 border p-4 text-left transition ${
+                  paymentMethod === 'international'
+                    ? 'border-[#d3b46e] bg-[#143d32]'
+                    : 'border-[#315348] bg-[#041f19] hover:border-[#d3b46e]/70'
+                }`}
+              >
+                <Globe size={20} className="mt-0.5 shrink-0 text-[#e3c88f]" />
+                <div>
+                  <p className="text-sm font-semibold text-[#f3eddf]">International Payment</p>
+                  <p className="mt-1 text-[11px] text-[#c5c3b6]">
+                    Card, Bank Wire (SWIFT), Wise or Payoneer for worldwide delivery.
                   </p>
                 </div>
               </button>
             </div>
+
+            {paymentMethod === 'international' && (
+              <div className="mt-5 border border-[#d3b46e]/60 bg-[#041f19] p-5">
+                <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d0ae68]">
+                  International Delivery Payment · Card / SWIFT / Wise / Payoneer
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-[#e8e3d8]">
+                  {brand.international_payment_info ||
+                    'International Card, Bank Wire (SWIFT), Wise & Payoneer accepted. Place your order below and our concierge will send your secure payment link via WhatsApp or email.'}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-[#c5c3b6]">
+                  <span>
+                    WhatsApp Concierge:{' '}
+                    <a
+                      href={`https://wa.me/88${(brand.whatsapp_number || bkashNumber).replace(/^0/, '0')}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-[#e3c88f] underline"
+                    >
+                      +88{brand.whatsapp_number || bkashNumber}
+                    </a>
+                  </span>
+                  {brand.contact_email && (
+                    <span>
+                      Email:{' '}
+                      <a href={`mailto:${brand.contact_email}`} className="font-semibold text-[#e3c88f] underline">
+                        {brand.contact_email}
+                      </a>
+                    </span>
+                  )}
+                </div>
+
+                <label className="mt-4 block text-[10px] uppercase tracking-[.14em] text-[#d0cbbb]">
+                  Payment / Transfer Reference (optional — leave blank to receive payment link)
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={paymentReference}
+                    onChange={(e) => setPaymentReference(e.target.value)}
+                    placeholder="e.g. Wise / SWIFT / Payoneer Ref ID (optional)"
+                    className="mt-1.5 w-full border border-[#315348] bg-[#031c17] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
+                  />
+                </label>
+              </div>
+            )}
 
             {paymentMethod === 'bkash' && (
               <div className="mt-5 border border-[#e2136e]/60 bg-[#1e0d17] p-5">

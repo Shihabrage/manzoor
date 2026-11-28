@@ -530,8 +530,9 @@ export function AdminPage() {
               </div>
               <div className="border border-[#24483d] bg-[#072a22] p-5">
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d0ae68]">Payment Split</p>
-                <p className="mt-2 text-lg font-semibold text-[#f3eddf]">bKash: {formatBDT(stats.revenue.bkash)}</p>
-                <p className="text-sm text-[#c5c3b6]">COD: {formatBDT(stats.revenue.cod)}</p>
+                <p className="mt-2 text-sm font-semibold text-[#f3eddf]">bKash: {formatBDT(stats.revenue.bkash)}</p>
+                <p className="text-xs text-[#c5c3b6]">COD: {formatBDT(stats.revenue.cod)}</p>
+                <p className="text-xs text-[#e3c88f]">International: {formatBDT(stats.revenue.international ?? 0)}</p>
               </div>
               <div className="border border-[#24483d] bg-[#072a22] p-5">
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d0ae68]">Inventory & Inbox</p>
@@ -619,11 +620,22 @@ export function AdminPage() {
                         {order.customer_name} · {order.customer_phone}
                       </p>
                       <p className="mt-0.5 text-xs text-[#b8b8ac]">
-                        {order.shipping_address} ({order.delivery_zone === 'inside_dhaka' ? 'Inside Dhaka' : 'Outside Dhaka'})
+                        {order.shipping_address} (
+                        {order.delivery_zone === 'international'
+                          ? `International · ${order.country || 'Worldwide'}`
+                          : order.delivery_zone === 'inside_dhaka'
+                            ? 'Inside Dhaka'
+                            : 'Outside Dhaka'}
+                        )
                       </p>
                       {order.payment_method === 'bkash' && (
                         <p className="mt-1.5 inline-block bg-[#2a1220] px-2.5 py-1 text-[11px] text-[#f7a8cc]">
                           bKash From: <strong>{order.bkash_sender}</strong> · TrxID: <strong className="font-mono">{order.bkash_trx_id}</strong>
+                        </p>
+                      )}
+                      {order.payment_method === 'international' && (
+                        <p className="mt-1.5 inline-block bg-[#0f382e] px-2.5 py-1 text-[11px] text-[#e3c88f]">
+                          International Payment{order.payment_reference ? ` · Ref: ${order.payment_reference}` : ' · Payment link requested'}
                         </p>
                       )}
                     </div>
@@ -632,7 +644,11 @@ export function AdminPage() {
                       <div className="text-right">
                         <p className="text-lg font-semibold text-[#f3eddf]">{formatBDT(order.total)}</p>
                         <p className="text-[10px] uppercase text-[#9ea79d]">
-                          {order.payment_method === 'bkash' ? 'bKash Send Money' : 'Cash on Delivery'}
+                          {order.payment_method === 'bkash'
+                            ? 'bKash Send Money'
+                            : order.payment_method === 'international'
+                              ? 'International Payment'
+                              : 'Cash on Delivery'}
                         </p>
                       </div>
 
@@ -1294,6 +1310,15 @@ export function AdminPage() {
                   value={brandForm.instagram_url}
                   onChange={(e) => setBrandForm({ ...brandForm, instagram_url: e.target.value })}
                   placeholder="https://instagram.com/manzoor.dhaka"
+                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                International Payment Instructions (shown at Checkout)
+                <textarea
+                  rows={2}
+                  value={brandForm.international_payment_info || ''}
+                  onChange={(e) => setBrandForm({ ...brandForm, international_payment_info: e.target.value })}
                   className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
                 />
               </label>

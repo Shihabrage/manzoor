@@ -37,6 +37,7 @@ type BrandContentRow = {
   instagram_url: string;
   facebook_url: string;
   studio_address: string;
+  international_payment_info: string;
   updated_at: string;
 };
 
@@ -84,12 +85,14 @@ type OrderRow = {
   customer_name: string;
   customer_phone: string;
   customer_email: string;
-  delivery_zone: 'inside_dhaka' | 'outside_dhaka';
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka' | 'international';
+  country: string;
   shipping_address: string;
   order_note: string;
-  payment_method: 'cod' | 'bkash';
+  payment_method: 'cod' | 'bkash' | 'international';
   bkash_sender: string;
   bkash_trx_id: string;
+  payment_reference: string;
   payment_status: 'unpaid' | 'pending_verification' | 'verified' | 'refunded';
   status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
   subtotal: number;
@@ -398,7 +401,7 @@ async function handleGetBrand(request: Request, env: Env): Promise<Response> {
             story_body, story_image, story_image_alt, contact_heading, contact_description,
             contact_email, contact_phone, bkash_number, whatsapp_number,
             delivery_inside_dhaka, delivery_outside_dhaka, instagram_url, facebook_url,
-            studio_address, updated_at
+            studio_address, international_payment_info, updated_at
      FROM brand_content
      WHERE key = 'home'`,
   ).first<BrandContentRow>();
@@ -544,17 +547,40 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
   const customerName = typeof payload.customer_name === 'string' ? payload.customer_name.trim() : '';
   const customerPhone = normalizePhone(typeof payload.customer_phone === 'string' ? payload.customer_phone : '');
   const customerEmail = typeof payload.customer_email === 'string' ? payload.customer_email.trim() : '';
-  const deliveryZone = payload.delivery_zone === 'outside_dhaka' ? 'outside_dhaka' : 'inside_dhaka';
+  const deliveryZone: OrderRow['delivery_zone'] =
+    payload.delivery_zone === 'international'
+      ? 'international'
+      : payload.delivery_zone === 'outside_dhaka'
+        ? 'outside_dhaka'
+        : 'inside_dhaka';
+  const country =
+    deliveryZone === 'international'
+      ? (typeof payload.country === 'string' ? payload.country.trim().slice(0, 80) : '')
+      : 'Bangladesh';
   const shippingAddress = typeof payload.shipping_address === 'string' ? payload.shipping_address.trim() : '';
   const orderNote = typeof payload.order_note === 'string' ? payload.order_note.trim().slice(0, 500) : '';
-  const paymentMethod = payload.payment_method === 'bkash' ? 'bkash' : payload.payment_method === 'cod' ? 'cod' : '';
+  const paymentMethod: OrderRow['payment_method'] | '' =
+    payload.payment_method === 'international'
+      ? 'international'
+      : payload.payment_method === 'bkash'
+        ? 'bkash'
+        : payload.payment_method === 'cod'
+          ? 'cod'
+          : '';
   const bkashSender = normalizePhone(typeof payload.bkash_sender === 'string' ? payload.bkash_sender : '');
   const bkashTrxId = typeof payload.bkash_trx_id === 'string' ? payload.bkash_trx_id.trim().toUpperCase() : '';
+  const paymentReference = typeof payload.payment_reference === 'string' ? payload.payment_reference.trim().slice(0, 120) : '';
   const rawItems = Array.isArray(payload.items) ? payload.items : [];
 
   const errors: Record<string, string[]> = {};
   if (!customerName || customerName.length > 100) errors.customer_name = ['Please enter your full name.'];
-  if (!isValidPhone(customerPhone)) errors.customer_phone = ['Please enter a valid mobile number (e.g. 017XXXXXXXX).'];
+  if (!isValidPhone(customerPhone)) errors.customer_phone = ['Please enter a valid phone / WhatsApp number (10–15 digits).'];
+  if (deliveryZone === 'international' && !country) {
+    errors.country = ['Please enter your destination country for international delivery.'];
+  }
+  if (deliveryZone === 'international' && paymentMethod === 'cod') {
+    errors.payment_method = ['Cash on Delivery is only available inside Bangladesh. Please select International Payment or bKash.'];
+  }
   if (customerEmail && (!EMAIL_RE.test(customerEmail) || customerEmail.length > 254)) {
     errors.customer_email = ['Please enter a valid email address.'];
   }
@@ -562,7 +588,7 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
     errors.shipping_address = ['Please enter your complete delivery address.'];
   }
   if (!paymentMethod) {
-    errors.payment_method = ['Choose Cash on Delivery or bKash Send Money.'];
+    errors.payment_method = ['Choose Cash on Delivery, bKash Send Money, or International Payment.'];
   }
   if (paymentMethod === 'bkash') {
     if (!isValidPhone(bkashSender)) {
@@ -630,15 +656,18 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
   const deliveryCharge = 0;
   const total = subtotal;
   const orderNumber = generateOrderNumber();
-  const paymentStatus = paymentMethod === 'bkash' ? 'pending_verification' : 'unpaid';
+  const paymentStatus =
+    paymentMethod === 'bkash' || (paymentMethod === 'international' && paymentReference)
+      ? 'pending_verification'
+      : 'unpaid';
 
   const orderInsert = await env.DB.prepare(
     `INSERT INTO orders (
       order_number, customer_name, customer_phone, customer_email,
-      delivery_zone, shipping_address, order_note, payment_method,
-      bkash_sender, bkash_trx_id, payment_status, status,
+      delivery_zone, country, shipping_address, order_note, payment_method,
+      bkash_sender, bkash_trx_id, payment_reference, payment_status, status,
       subtotal, delivery_charge, total
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
   )
     .bind(
       orderNumber,
@@ -646,11 +675,13 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
       customerPhone,
       customerEmail,
       deliveryZone,
+      country,
       shippingAddress,
       orderNote,
       paymentMethod,
       paymentMethod === 'bkash' ? bkashSender : '',
       paymentMethod === 'bkash' ? bkashTrxId : '',
+      paymentMethod === 'international' ? paymentReference : '',
       paymentStatus,
       subtotal,
       deliveryCharge,
@@ -694,11 +725,13 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
       customer_name: customerName,
       customer_phone: customerPhone,
       delivery_zone: deliveryZone,
+      country,
       shipping_address: shippingAddress,
       payment_method: paymentMethod,
       bkash_number: brand?.bkash_number ?? '01762049799',
       bkash_sender: paymentMethod === 'bkash' ? bkashSender : '',
       bkash_trx_id: paymentMethod === 'bkash' ? bkashTrxId : '',
+      payment_reference: paymentMethod === 'international' ? paymentReference : '',
       payment_status: paymentStatus,
       status: 'pending',
       subtotal,
@@ -960,6 +993,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
         COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_status != 'verified' AND status != 'delivered' THEN total ELSE 0 END), 0) AS pending_revenue,
         COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method = 'cod' THEN total ELSE 0 END), 0) AS cod_revenue,
         COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method = 'bkash' THEN total ELSE 0 END), 0) AS bkash_revenue,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' AND payment_method = 'international' THEN total ELSE 0 END), 0) AS international_revenue,
         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_orders,
         SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) AS confirmed_orders,
         SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing_orders,
@@ -1030,6 +1064,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
         pending: orderSummary?.pending_revenue ?? 0,
         cod: orderSummary?.cod_revenue ?? 0,
         bkash: orderSummary?.bkash_revenue ?? 0,
+        international: orderSummary?.international_revenue ?? 0,
         average_order_value: activeOrders > 0 ? Math.round(totalRevenue / activeOrders) : 0,
       },
       orders: {
@@ -1099,6 +1134,7 @@ async function handleAdminUpdateBrand(request: Request, env: Env): Promise<Respo
     'instagram_url',
     'facebook_url',
     'studio_address',
+    'international_payment_info',
   ] as const;
 
   const updates: string[] = [];
