@@ -276,7 +276,7 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   facebook_url: 'https://www.facebook.com/manzoorbdltd/',
   studio_address: 'Banani, Dhaka 1213, Bangladesh',
   international_payment_info:
-    'International Card, Bank Wire (SWIFT), Wise & Payoneer accepted. Place your order below and our concierge will send your secure payment link via WhatsApp (+8801762049799) or email—or enter your transfer reference if already paid.',
+    'Bank Name: [Update in Admin -> Store & Content]\nAccount Name: MANZOOR\nAccount Number: [Account Number]\nSWIFT Code: [SWIFT Code]\nBranch: Dhaka, Bangladesh',
 };
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
@@ -362,6 +362,7 @@ export const submitContactInquiry = (inquiry: ContactInquiry) =>
 // Admin API
 export const verifyAdminToken = (token: string) => request<{ ok: boolean }>('/admin/auth/verify/', undefined, token);
 export const getAdminStats = (token: string) => request<AdminStats>('/admin/stats/', undefined, token);
+export const getAdminBrand = (token: string) => request<BrandContent>('/admin/brand/', undefined, token);
 export const updateAdminBrand = (token: string, payload: Partial<BrandContent>) =>
   request<BrandContent>('/admin/brand/', { method: 'PUT', body: JSON.stringify(payload) }, token);
 

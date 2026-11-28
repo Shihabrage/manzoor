@@ -1,6 +1,6 @@
-import { ArrowLeft, CheckCircle2, Copy, CreditCard, Globe, ShieldCheck, Truck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Copy, CreditCard, Globe, Mail, Send, ShieldCheck, Truck } from 'lucide-react';
 import { useState, type FormEvent, type MouseEvent } from 'react';
-import { createOrder, formatBDT, resolveMediaUrl, type OrderRecord } from '@/lib/store-api';
+import { createOrder, formatBDT, resolveMediaUrl, sendCustomerMessage, type OrderRecord } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function CheckoutPage() {
@@ -16,6 +16,10 @@ export function CheckoutPage() {
   const [bkashSender, setBkashSender] = useState('');
   const [bkashTrxId, setBkashTrxId] = useState('');
   const [paymentReference, setPaymentReference] = useState('');
+  const [bankContactPref, setBankContactPref] = useState<'both' | 'whatsapp' | 'email'>('both');
+  const [requestingBank, setRequestingBank] = useState(false);
+  const [bankRequested, setBankRequested] = useState(false);
+  const [bankRequestError, setBankRequestError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
@@ -42,6 +46,58 @@ export function CheckoutPage() {
       showToast(`bKash number ${bkashNumber} copied!`);
     } catch {
       showToast(`bKash number: ${bkashNumber}`);
+    }
+  }
+
+  async function requestBankAccountDetails() {
+    setBankRequestError('');
+    if (!customerName.trim()) {
+      setBankRequestError('Please enter your Full Name above before requesting bank details.');
+      return;
+    }
+    if (!customerPhone.trim()) {
+      setBankRequestError('Please enter your Phone / WhatsApp number above so we can reach you.');
+      return;
+    }
+    if ((bankContactPref === 'email' || bankContactPref === 'both') && !customerEmail.trim()) {
+      setBankRequestError('Please enter your Email address above to receive bank details by email.');
+      return;
+    }
+
+    setRequestingBank(true);
+    try {
+      const itemsText = cart.map((it) => `${it.name} x${it.quantity} (${formatBDT(it.price * it.quantity)})`).join(', ');
+      const channelLabel =
+        bankContactPref === 'whatsapp'
+          ? 'WhatsApp'
+          : bankContactPref === 'email'
+            ? 'Email'
+            : 'WhatsApp & Email';
+      const msg = [
+        '[INTERNATIONAL BANK ACCOUNT REQUEST]',
+        `Client: ${customerName.trim()}`,
+        `WhatsApp/Phone: ${customerPhone.trim()}`,
+        customerEmail.trim() ? `Email: ${customerEmail.trim()}` : null,
+        `Country: ${country.trim() || (deliveryZone === 'international' ? 'Not specified' : 'Bangladesh')}`,
+        `Preferred Channel: ${channelLabel}`,
+        `Cart Items: ${itemsText}`,
+        `Order Total: ${formatBDT(grandTotal)}`,
+        'Please send MANZOOR bank account details to complete international payment.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      await sendCustomerMessage({
+        phone: customerPhone.trim(),
+        customer_name: customerName.trim(),
+        message: msg,
+      });
+      setBankRequested(true);
+      showToast('Bank account request sent to MANZOOR Admin');
+    } catch (err) {
+      setBankRequestError(err instanceof Error ? err.message : 'Could not send request. Please check your phone number.');
+    } finally {
+      setRequestingBank(false);
     }
   }
 
@@ -90,7 +146,7 @@ export function CheckoutPage() {
             {confirmedOrder.payment_method === 'bkash'
               ? ` Our team is verifying your bKash TrxID (${confirmedOrder.bkash_trx_id}) and will confirm shortly.`
               : confirmedOrder.payment_method === 'international'
-                ? ' Our international concierge will contact you on WhatsApp/Email with your secure payment confirmation and international dispatch details.'
+                ? ' A bank account request has been sent to our admin team. We will send our bank account details to your WhatsApp or Email shortly so you can complete your transfer.'
                 : ' Please keep the exact amount ready for Cash on Delivery.'}
           </p>
 
@@ -336,7 +392,7 @@ export function CheckoutPage() {
                 <div>
                   <p className="text-sm font-semibold text-[#f3eddf]">International Payment</p>
                   <p className="mt-1 text-[11px] text-[#c5c3b6]">
-                    Card, Bank Wire (SWIFT), Wise or Payoneer for worldwide delivery.
+                    Request bank account details via WhatsApp or Email for international transfer.
                   </p>
                 </div>
               </button>
@@ -345,42 +401,93 @@ export function CheckoutPage() {
             {paymentMethod === 'international' && (
               <div className="mt-5 border border-[#d3b46e]/60 bg-[#041f19] p-5">
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d0ae68]">
-                  International Delivery Payment · Card / SWIFT / Wise / Payoneer
+                  International Bank Transfer · Request Account Details
                 </p>
                 <p className="mt-2 text-xs leading-relaxed text-[#e8e3d8]">
-                  {brand.international_payment_info ||
-                    'International Card, Bank Wire (SWIFT), Wise & Payoneer accepted. Place your order below and our concierge will send your secure payment link via WhatsApp or email.'}
+                  For international orders, bank account details are shared privately by our admin team. Click{' '}
+                  <strong className="text-[#f3eddf]">Request Bank Account Details</strong> below (or place your order directly)
+                  and our team will send our bank account details to your <strong className="text-[#f3eddf]">WhatsApp</strong> or{' '}
+                  <strong className="text-[#f3eddf]">Email</strong>.
                 </p>
-                <div className="mt-3 flex flex-wrap gap-4 text-[11px] text-[#c5c3b6]">
-                  <span>
-                    WhatsApp Concierge:{' '}
-                    <a
-                      href={`https://wa.me/88${(brand.whatsapp_number || bkashNumber).replace(/^0/, '0')}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-semibold text-[#e3c88f] underline"
-                    >
-                      +88{brand.whatsapp_number || bkashNumber}
-                    </a>
-                  </span>
+
+                <div className="mt-4">
+                  <p className="text-[10px] uppercase tracking-[.14em] text-[#d0cbbb]">
+                    Where should we send our bank details?
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {[
+                      { id: 'both', label: 'WhatsApp & Email' },
+                      { id: 'whatsapp', label: 'WhatsApp Only' },
+                      { id: 'email', label: 'Email Only' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setBankContactPref(opt.id as 'both' | 'whatsapp' | 'email')}
+                        className={`border px-3 py-1.5 text-[10px] uppercase tracking-[.12em] transition ${
+                          bankContactPref === opt.id
+                            ? 'border-[#d3b46e] bg-[#d3b46e] font-semibold text-[#031c17]'
+                            : 'border-[#315348] bg-[#031c17] text-[#c5c3b6] hover:border-[#d3b46e]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={requestingBank}
+                    onClick={() => void requestBankAccountDetails()}
+                    className="inline-flex items-center gap-2 border border-[#d3b46e] bg-[#d3b46e] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[.15em] text-[#031c17] transition hover:bg-[#e2c47f] disabled:opacity-60"
+                  >
+                    <Send size={13} />
+                    {requestingBank ? 'Sending Request…' : 'Request Bank Account Details'}
+                  </button>
                   {brand.contact_email && (
-                    <span>
-                      Email:{' '}
-                      <a href={`mailto:${brand.contact_email}`} className="font-semibold text-[#e3c88f] underline">
-                        {brand.contact_email}
-                      </a>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[#c5c3b6]">
+                      <Mail size={13} className="text-[#d0ae68]" />
+                      {brand.contact_email}
                     </span>
                   )}
                 </div>
 
+                {bankRequestError && (
+                  <p role="alert" className="mt-3 text-xs text-[#f0a69b]">
+                    {bankRequestError}
+                  </p>
+                )}
+
+                {bankRequested && (
+                  <div
+                    role="status"
+                    className="mt-3 flex items-start gap-2 border border-[#3d7053] bg-[#0b3322] p-3 text-xs text-[#b9d9ba]"
+                  >
+                    <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
+                    <span>
+                      Your bank account request has been sent to the MANZOOR Admin team! We will send our bank details via{' '}
+                      <strong>
+                        {bankContactPref === 'whatsapp'
+                          ? 'WhatsApp'
+                          : bankContactPref === 'email'
+                            ? 'Email'
+                            : 'WhatsApp & Email'}
+                      </strong>{' '}
+                      shortly. You may also place your order now to reserve these items.
+                    </span>
+                  </div>
+                )}
+
                 <label className="mt-4 block text-[10px] uppercase tracking-[.14em] text-[#d0cbbb]">
-                  Payment / Transfer Reference (optional — leave blank to receive payment link)
+                  Bank Transfer Reference (optional — enter if you already received bank details &amp; transferred)
                   <input
                     type="text"
                     maxLength={120}
                     value={paymentReference}
                     onChange={(e) => setPaymentReference(e.target.value)}
-                    placeholder="e.g. Wise / SWIFT / Payoneer Ref ID (optional)"
+                    placeholder="e.g. SWIFT / Bank Transfer Reference ID (optional)"
                     className="mt-1.5 w-full border border-[#315348] bg-[#031c17] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                   />
                 </label>

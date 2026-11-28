@@ -21,6 +21,7 @@ import {
   deleteAdminCategory,
   deleteAdminProduct,
   formatBDT,
+  getAdminBrand,
   getAdminCategories,
   getAdminInquiries,
   getAdminMessageThreads,
@@ -125,13 +126,14 @@ export function AdminPage() {
   const loadAll = useCallback(async (adminToken: string) => {
     setBusy(true);
     try {
-      const [st, ord, prod, cat, thr, inq] = await Promise.all([
+      const [st, ord, prod, cat, thr, inq, adminBrand] = await Promise.all([
         getAdminStats(adminToken),
         getAdminOrders(adminToken),
         getAdminProducts(adminToken),
         getAdminCategories(adminToken),
         getAdminMessageThreads(adminToken),
         getAdminInquiries(adminToken),
+        getAdminBrand(adminToken),
       ]);
       setStats(st);
       setOrders(ord);
@@ -139,6 +141,7 @@ export function AdminPage() {
       setCategories(cat);
       setThreads(thr);
       setInquiries(inq);
+      setBrandForm(adminBrand);
       setAuthReady(true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Admin authentication failed.');
@@ -634,9 +637,34 @@ export function AdminPage() {
                         </p>
                       )}
                       {order.payment_method === 'international' && (
-                        <p className="mt-1.5 inline-block bg-[#0f382e] px-2.5 py-1 text-[11px] text-[#e3c88f]">
-                          International Payment{order.payment_reference ? ` · Ref: ${order.payment_reference}` : ' · Payment link requested'}
-                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="inline-block bg-[#0f382e] px-2.5 py-1 text-[11px] text-[#e3c88f]">
+                            International Payment
+                            {order.payment_reference ? ` · Ref: ${order.payment_reference}` : ' · Bank account details requested'}
+                          </span>
+                          <a
+                            href={`https://wa.me/${order.customer_phone.replace(/[^\d]/g, '')}?text=${encodeURIComponent(
+                              `Assalamu Alaikum ${order.customer_name},\n\nThank you for your MANZOOR order ${order.order_number} (Total: ${formatBDT(order.total)}).\n\nHere are our bank account details for international transfer:\n${brandForm.international_payment_info || ''}`,
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="border border-[#3d7053] bg-[#0b3322] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.12em] text-[#b9d9ba] hover:bg-[#134d35]"
+                          >
+                            Send Bank Details via WhatsApp
+                          </a>
+                          {order.customer_email && (
+                            <a
+                              href={`mailto:${order.customer_email}?subject=${encodeURIComponent(
+                                `MANZOOR Bank Account Details — Order ${order.order_number}`,
+                              )}&body=${encodeURIComponent(
+                                `Dear ${order.customer_name},\n\nThank you for your MANZOOR order ${order.order_number} (Total: ${formatBDT(order.total)}).\n\nHere are our bank account details for your international transfer:\n\n${brandForm.international_payment_info || ''}\n\nWarm regards,\nMANZOOR Atelier, Dhaka`,
+                              )}`}
+                              className="border border-[#d3b46e]/70 bg-[#0d352a] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.12em] text-[#e3c88f] hover:bg-[#164a3c]"
+                            >
+                              Send Bank Details via Email
+                            </a>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -1142,9 +1170,34 @@ export function AdminPage() {
                 </div>
               ) : (
                 <>
-                  <div className="border-b border-[#24483d] bg-[#031c17] px-5 py-3">
-                    <p className="text-sm font-semibold">{activeThreadPhone}</p>
-                    <p className="text-[10px] text-[#9ea79d]">Replies appear immediately in the customer’s chat widget.</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#24483d] bg-[#031c17] px-5 py-3">
+                    <div>
+                      <p className="text-sm font-semibold">{activeThreadPhone}</p>
+                      <p className="text-[10px] text-[#9ea79d]">Replies appear immediately in the customer’s chat widget.</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href={`https://wa.me/${activeThreadPhone.replace(/[^\d]/g, '')}?text=${encodeURIComponent(
+                          `Assalamu Alaikum,\n\nThank you for contacting MANZOOR. Here are our bank account details for your international payment:\n\n${brandForm.international_payment_info || ''}`,
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="border border-[#3d7053] bg-[#0b3322] px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-[#b9d9ba] hover:bg-[#134d35]"
+                      >
+                        WhatsApp Bank Details
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReplyDraft(
+                            `Thank you for reaching out to MANZOOR. Here are our bank account details:\n${brandForm.international_payment_info || ''}`,
+                          )
+                        }
+                        className="border border-[#d3b46e]/70 bg-[#0d352a] px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-[#e3c88f] hover:bg-[#164a3c]"
+                      >
+                        Insert Bank Details
+                      </button>
+                    </div>
                   </div>
                   <div className="flex-1 space-y-3 overflow-y-auto p-5">
                     {threadMessages.map((msg) => {
@@ -1314,12 +1367,12 @@ export function AdminPage() {
                 />
               </label>
               <label className="block sm:col-span-2">
-                International Payment Instructions (shown at Checkout)
+                Bank Account Details Template (used by Admin when replying to International Clients via WhatsApp / Email)
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={brandForm.international_payment_info || ''}
                   onChange={(e) => setBrandForm({ ...brandForm, international_payment_info: e.target.value })}
-                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
+                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2 font-mono text-[11px]"
                 />
               </label>
               <label className="block sm:col-span-2">

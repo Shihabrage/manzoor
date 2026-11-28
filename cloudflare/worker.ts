@@ -393,7 +393,7 @@ async function handleHealth(request: Request, env: Env): Promise<Response> {
   }
 }
 
-async function handleGetBrand(request: Request, env: Env): Promise<Response> {
+async function handleGetBrand(request: Request, env: Env, includePrivate = false): Promise<Response> {
   const row = await env.DB.prepare(
     `SELECT key, announcement, bangla_tagline, hero_eyebrow, hero_title, hero_accent,
             hero_description, hero_image, hero_image_alt, collection_eyebrow,
@@ -409,8 +409,9 @@ async function handleGetBrand(request: Request, env: Env): Promise<Response> {
   if (!row) {
     return jsonResponse({ detail: 'Brand content not found.' }, 404, request, env);
   }
-  return jsonResponse(row, 200, request, env, {
-    'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+  const payload = includePrivate ? row : { ...row, international_payment_info: undefined };
+  return jsonResponse(payload, 200, request, env, {
+    'Cache-Control': includePrivate ? 'no-store' : 'public, max-age=30, stale-while-revalidate=120',
   });
 }
 
@@ -714,6 +715,32 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
     batchStatements.push(
       env.DB.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at = strftime(\'%Y-%m-%dT%H:%M:%fZ\', \'now\') WHERE id = ?')
         .bind(entry.quantity, entry.product.id),
+    );
+  }
+  if (paymentMethod === 'international') {
+    const itemsSummary = resolvedItems
+      .map((entry) => `${entry.product.name} x${entry.quantity} (৳${entry.line_total.toLocaleString('en-IN')})`)
+      .join(', ');
+    const autoMsg = [
+      `[INTERNATIONAL BANK ACCOUNT REQUEST · Order ${orderNumber}]`,
+      `Client: ${customerName}`,
+      `WhatsApp/Phone: ${customerPhone}`,
+      customerEmail ? `Email: ${customerEmail}` : null,
+      `Country: ${country}`,
+      `Items: ${itemsSummary}`,
+      `Total: ৳${total.toLocaleString('en-IN')}`,
+      paymentReference
+        ? `Transfer Reference Provided: ${paymentReference}`
+        : 'Client requested bank account details via WhatsApp / Email.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    batchStatements.push(
+      env.DB.prepare(
+        `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin)
+         VALUES (?, ?, 'customer', ?, 0)`,
+      ).bind(customerPhone, customerName, autoMsg),
     );
   }
   await env.DB.batch(batchStatements);
@@ -1175,7 +1202,7 @@ async function handleAdminUpdateBrand(request: Request, env: Env): Promise<Respo
     .bind(...values)
     .run();
 
-  return handleGetBrand(request, env);
+  return handleGetBrand(request, env, true);
 }
 
 async function handleAdminCategories(request: Request, env: Env, slugParam?: string): Promise<Response> {
@@ -1889,7 +1916,7 @@ export default {
         return handleAdminStats(request, env);
       }
       if (pathname === '/api/v1/admin/brand' || pathname === '/api/v1/admin/brand/') {
-        if (request.method === 'GET') return handleGetBrand(request, env);
+        if (request.method === 'GET') return handleGetBrand(request, env, true);
         if (request.method === 'PUT' || request.method === 'PATCH') return handleAdminUpdateBrand(request, env);
       }
 
