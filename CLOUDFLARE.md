@@ -63,6 +63,9 @@ npm run cf:release
 - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** and **D1: Edit** permissions.
 - `CLOUDFLARE_ACCOUNT_ID` — (Optional) Your Cloudflare Account ID if your token spans multiple accounts.
 
+### Cloudflare MCP (AI Agent Integration)
+This repository ships project-level MCP configurations (`.mcp.json` and `.vscode/mcp.json`) for Cloudflare's official API MCP server (`https://mcp.cloudflare.com/mcp`, covering Workers, D1, R2, DNS, and Cloudflare docs) plus the `mcp-remote` bridge (`npm run mcp:cloudflare`) for stdio-only clients. Authenticate via OAuth when prompted by your IDE or MCP client.
+
 ### Optional: Hosting Frontend Separately on Cloudflare Pages
 If you prefer connecting GitHub directly to **Cloudflare Pages** for the frontend:
 - **Build command:** `npm run build`
