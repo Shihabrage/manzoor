@@ -16,6 +16,7 @@
     "cf:dev": "npm run build && wrangler dev --ip 127.0.0.1 --port 8787",
     "cf:deploy": "npm run build && wrangler deploy",
     "cf:release": "npx wrangler d1 migrations apply manzoor-db --remote -y && npm run cf:deploy",
+    "mcp:cloudflare": "mcp-remote https://mcp.cloudflare.com/mcp",
     "verify": "npm run typecheck && npm run typecheck:worker && npm run build && npx wrangler d1 migrations apply manzoor-db --local -y && npx wrangler deploy --dry-run"
   },
   "dependencies": {
@@ -30,6 +31,7 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "mcp-remote": "^0.17.2",
     "tailwindcss": "^4.1.5",
     "typescript": "^5.8.3",
     "vite": "^6.3.4",
