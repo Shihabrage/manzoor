@@ -75,7 +75,7 @@ export function Navbar() {
         </a>
 
         <nav
-          className="hidden items-center gap-5 text-[10px] uppercase tracking-[.16em] text-[#d0cbbb] lg:flex"
+          className="hidden items-center gap-5 whitespace-nowrap text-[12px] font-medium uppercase tracking-[.15em] text-[#d0cbbb] lg:flex xl:gap-6"
           aria-label="Main navigation"
         >
           <a
@@ -184,7 +184,7 @@ export function Navbar() {
 
       {menuOpen && (
         <nav
-          className="grid gap-3 border-t border-[#24483d] bg-[#041f19] px-5 py-5 text-[11px] uppercase tracking-[.14em] text-[#d0cbbb] lg:hidden"
+          className="grid gap-3 border-t border-[#24483d] bg-[#041f19] px-5 py-5 text-[13px] font-medium uppercase tracking-[.14em] text-[#d0cbbb] lg:hidden"
           aria-label="Mobile navigation"
         >
           <a href="/product/all" onClick={(e) => go(e, '/product/all')} className="py-1 hover:text-[#e3c88f]">
