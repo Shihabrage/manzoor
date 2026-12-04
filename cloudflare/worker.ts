@@ -596,7 +596,7 @@ function stockImageCategory(imageUrl: string): string | null {
   const filename = imageUrl.slice('/images/products/'.length).toLowerCase();
   if (filename.startsWith('bag-') || filename === 'hero-emerald-tote.webp') return 'handbags';
   if (filename.startsWith('jewelry-') || filename.startsWith('acc-')) return 'jewelry';
-  if (filename.startsWith('scarf-')) return 'scarves';
+  if (filename.startsWith('scarf-') || filename.startsWith('hijab-')) return 'scarves';
   return null;
 }
 
@@ -2506,9 +2506,9 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
     const catSlug = decodeURIComponent(categoryMatch[1]).trim().toLowerCase();
     if (catSlug === 'all') {
       meta = {
-        title: 'All Creations — Luxury Handbags, Jewelry & Jamdani Silk | MANZOOR',
+        title: 'All Creations — Luxury Handbags, Jewelry, Hijabs & Scarves | MANZOOR',
         description:
-          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin, 18k gold vermeil, and Narayanganj Jamdani silk with lifetime care.',
+          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin, 18k gold vermeil, and modest Jamdani silk & cashmere hijabs and scarves with lifetime care.',
         canonicalUrl: `${origin}/product/all`,
         imageUrl: `${origin}/images/og-cover.jpg`,
       };

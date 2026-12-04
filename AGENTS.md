@@ -8,6 +8,6 @@
 
 ## Brand & Architecture Rules
 - **No price discounts or slash-outs** anywhere in copy, UI, or API (`compare_at_price` stays `null`).
-- **Strict category isolation**: only 3 storefront categories (`Handbags`, `Jewelry & Accessories`, `Silk & Scarves`).
+- **Strict category isolation**: only 3 storefront categories (`Handbags`, `Jewelry & Accessories`, `Hijab & Scarves`).
 - **Official brand contact email**: `hello@manzoorbd.com`.
 - **Never commit secrets, API keys, or tokens** to the repository.

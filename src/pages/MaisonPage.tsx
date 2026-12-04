@@ -31,12 +31,12 @@ const PAGE_COPY: Record<
         body: 'Every structured handbag is cut from LWG Gold-rated full-grain Italian and Tuscan calfskin chosen for natural grain depth and lasting character. Our jewelry pieces are crafted in 2.5-micron 18k antique-gold vermeil over recycled 925 sterling silver with hand-selected natural baroque pearls.',
       },
       {
-        heading: 'Bengal Weaving Heritage',
-        body: 'Our Jamdani silk scarves are woven over multiple weeks on traditional pit looms in Narayanganj by third-generation master weavers, honoring Bangladesh’s UNESCO-recognized textile heritage in restrained, contemporary palettes.',
+        heading: 'Bengal Weaving & Modest Hijab Heritage',
+        body: 'Our Jamdani silk and cashmere hijabs and scarves are woven on traditional pit looms in Narayanganj and tailored for breathable, effortless modest drape for Bangladeshi women—from everyday poise to festive dawats.',
       },
       {
         heading: 'Private Viewings in Gulshan',
-        body: 'We welcome private studio appointments in Gulshan, Dhaka as well as live WhatsApp video viewings for clients across Bangladesh and abroad. Message our client care team to inspect leather grain, proportion, and drape before ordering.',
+        body: 'We welcome private studio appointments in Gulshan, Dhaka as well as live WhatsApp video viewings for clients across Bangladesh and abroad. Message our client care team to inspect leather grain, proportion, and hijab drape before ordering.',
       },
     ],
   },
@@ -47,7 +47,7 @@ const PAGE_COPY: Record<
       'A MANZOOR creation is made to be carried for decades and passed down. Every piece arrives in archival presentation packaging with complimentary lifetime care from our Gulshan studio.',
     metaTitle: 'Lifetime Care & Archival Preservation | MANZOOR',
     metaDescription:
-      'Complimentary lifetime leather conditioning, brass & vermeil polishing, and archival Jamdani silk preservation from MANZOOR in Gulshan, Dhaka.',
+      'Complimentary lifetime leather conditioning, brass & vermeil polishing, and archival silk & cashmere hijab care from MANZOOR in Gulshan, Dhaka.',
     sections: [
       {
         heading: 'Full-Grain Calfskin & Small Leather Goods',
@@ -58,8 +58,8 @@ const PAGE_COPY: Record<
         body: 'Apply fragrance and cosmetics before wearing pearl and vermeil pieces. Wipe gently with a soft dry cloth after evening wear and store individually in your suede-lined keepsake pouch. Complimentary ultrasonic cleaning and finish care are available through our studio.',
       },
       {
-        heading: 'Handwoven Jamdani Silk & Grade-A Cashmere',
-        body: 'Air textiles gently after wear and store folded with acid-free tissue inside your archival box. Professional dry cleaning only; avoid direct steam on zari metallic threads.',
+        heading: 'Silk & Cashmere Hijabs and Scarves',
+        body: 'Use magnetic hijab pins to protect delicate mulberry silk and Jamdani weaves. Air gently after wear and store folded with acid-free tissue inside your archival box; professional dry cleaning recommended.',
       },
     ],
   },

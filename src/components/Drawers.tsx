@@ -61,7 +61,7 @@ export function Drawers() {
                   <ShoppingBag size={36} strokeWidth={1.2} className="text-[#4a6f61]" />
                   <p className="serif mt-4 text-2xl text-[#e8e3d8]">Your bag is empty</p>
                   <p className="mt-2 max-w-xs text-xs text-[#b8b8ac]">
-                    Explore our handcrafted handbags, jewelry, silk scarves, and accessories.
+                    Explore our handcrafted handbags, jewelry, modest hijabs &amp; scarves, and accessories.
                   </p>
                   <button
                     type="button"
