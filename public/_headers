@@ -11,3 +11,9 @@
 
 /images/*
   Cache-Control: public, max-age=2592000
+
+/checkout
+  X-Robots-Tag: noindex, nofollow
+
+/admin
+  X-Robots-Tag: noindex, nofollow

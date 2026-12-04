@@ -2889,9 +2889,9 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
     const items = (prods.results ?? []).map(formatProduct);
 
     meta = {
-      title: 'MANZOOR — Luxury Handbags, Hijab & Everyday Jewelry | Gulshan, Dhaka',
+      title: 'MANZOOR (ManzoorBD) — Luxury Handbags, Hijab & Everyday Jewelry | Gulshan, Dhaka',
       description:
-        'Discover MANZOOR in Gulshan, Dhaka: architectural full-grain leather handbags, heritage silk & cashmere hijabs, and everyday bracelets, payels & rings with Dhaka Open-Box COD and complimentary Bangladesh delivery.',
+        'Official MANZOOR (ManzoorBD) store in Gulshan, Dhaka: architectural full-grain leather handbags, heritage silk & cashmere hijabs, and everyday bracelets, payels & rings with Dhaka Open-Box COD and complimentary Bangladesh delivery.',
       canonicalUrl: `${origin}/`,
       imageUrl: `${origin}/images/og-cover.jpg`,
       jsonLdBlocks: [
@@ -2899,6 +2899,7 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
           '@context': 'https://schema.org',
           '@type': 'LocalBusiness',
           name: 'MANZOOR',
+          alternateName: ['ManzoorBD', 'Manzoor BD'],
           url: `${origin}/`,
           image: `${origin}/images/og-cover.jpg`,
           telephone: '+8801534643289',
@@ -3152,6 +3153,11 @@ export default {
     }
 
     const url = new URL(request.url);
+    if (url.hostname === 'www.manzoorbd.com') {
+      url.hostname = 'manzoorbd.com';
+      url.protocol = 'https:';
+      return Response.redirect(url.toString(), 301);
+    }
     const pathname = url.pathname;
 
     if ((pathname === '/health' || pathname === '/health/') && request.method === 'GET') {
