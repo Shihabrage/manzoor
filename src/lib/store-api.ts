@@ -240,6 +240,7 @@ export const AVAILABLE_PRODUCT_IMAGES = [
   '/images/products/jewelry-gold-cuff.webp',
   '/images/products/jewelry-pearl-earrings.webp',
   '/images/products/jewelry-kdrama-bracelet.webp',
+  '/images/products/jewelry-kdrama-loose-bracelet.webp',
   '/images/products/jewelry-kdrama-rings.webp',
   '/images/products/jewelry-korean-hairclip.webp',
   '/images/products/jewelry-kdrama-necklace.webp',
