@@ -103,6 +103,8 @@ export type CreateOrderPayload = {
   event_id?: string;
   fbp?: string;
   fbc?: string;
+  session_id?: string;
+  device_type?: 'mobile' | 'desktop';
 };
 
 export type OrderItem = {
@@ -616,3 +618,147 @@ export const uploadAdminMedia = (token: string, file: File) => {
   form.append('file', file);
   return request<{ key: string; url: string; size: number }>('/admin/media/', { method: 'POST', body: form }, token);
 };
+
+// Analytics, Abandoned Leads & Tracking Settings Types & APIs
+export type AnalyticsRange = 'weekly' | 'monthly' | 'overall';
+
+export type PublicTrackingConfig = {
+  meta_enabled: boolean;
+  meta_pixel_id: string;
+  ga4_enabled: boolean;
+  ga4_measurement_id: string;
+  gtm_enabled: boolean;
+  gtm_container_id: string;
+  clarity_enabled: boolean;
+  clarity_project_id: string;
+  custom_head_script: string;
+};
+
+export type TrackingSettings = PublicTrackingConfig & {
+  meta_capi_token: string;
+  ga4_api_secret: string;
+  updated_at?: string;
+};
+
+export type AbandonedLeadCartItem = {
+  slug: string;
+  name: string;
+  quantity: number;
+  price: number;
+};
+
+export type AbandonedLeadRecord = {
+  id: number;
+  session_id: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email: string;
+  shipping_address: string;
+  cart_items: AbandonedLeadCartItem[];
+  cart_value: number;
+  status: 'Pending' | 'Contacted' | 'Converted';
+  order_number: string;
+  utm_source: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminAnalyticsResponse = {
+  range: AnalyticsRange;
+  kpis: {
+    total_revenue: number;
+    total_orders: number;
+    aov: number;
+    conversion_rate: number;
+    unique_visitors: number;
+    whatsapp_clicks: number;
+    pending_leads: number;
+  };
+  sales_trend: Array<{
+    day: string;
+    orders: number;
+    revenue: number;
+  }>;
+  top_products: Array<{
+    product_slug: string;
+    product_name: string;
+    category_slug: string;
+    units_sold: number;
+    revenue: number;
+  }>;
+  highest_interest_products: Array<{
+    product_slug: string;
+    product_name: string;
+    product_id: number | null;
+    views: number;
+    unique_sessions: number;
+    avg_dwell_seconds: number;
+    add_to_carts: number;
+    whatsapp_clicks: number;
+  }>;
+  funnel: Array<{
+    step: string;
+    count: number;
+    rate_from_prev: number;
+    rate_from_start: number;
+  }>;
+  traffic_sources: Array<{
+    source: string;
+    medium: string;
+    campaign: string;
+    visits: number;
+    orders: number;
+    revenue: number;
+  }>;
+  devices: Array<{
+    device: 'Mobile' | 'Desktop';
+    visits: number;
+    share_pct: number;
+  }>;
+};
+
+export type PartialLeadPayload = {
+  session_id?: string;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_email?: string;
+  shipping_address?: string;
+  cart_items: AbandonedLeadCartItem[];
+  cart_value: number;
+  utm_source?: string;
+};
+
+export const getPublicTrackingConfig = () => request<PublicTrackingConfig>('/tracking/public-config/');
+
+export const savePartialLead = (payload: PartialLeadPayload) =>
+  fetch(`${apiBase}/leads/partial/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => undefined);
+
+export const getAdminAnalytics = (token: string, range: AnalyticsRange = 'monthly') =>
+  request<AdminAnalyticsResponse>(`/admin/analytics/?range=${encodeURIComponent(range)}`, undefined, token);
+
+export const getAdminLeads = (token: string, params?: { q?: string; status?: string }) => {
+  const sp = new URLSearchParams();
+  if (params?.q) sp.set('q', params.q);
+  if (params?.status) sp.set('status', params.status);
+  const qs = sp.toString();
+  return request<AbandonedLeadRecord[]>(`/admin/leads/${qs ? `?${qs}` : ''}`, undefined, token);
+};
+
+export const updateAdminLeadStatus = (token: string, id: number, status: AbandonedLeadRecord['status']) =>
+  request<{ ok: boolean; id: number; status: AbandonedLeadRecord['status'] }>(
+    `/admin/leads/${id}/`,
+    { method: 'PATCH', body: JSON.stringify({ status }) },
+    token,
+  );
+
+export const getAdminTrackingSettings = (token: string) =>
+  request<TrackingSettings>('/admin/tracking-settings/', undefined, token);
+
+export const updateAdminTrackingSettings = (token: string, payload: Partial<TrackingSettings>) =>
+  request<{ ok: boolean }>('/admin/tracking-settings/', { method: 'PUT', body: JSON.stringify(payload) }, token);
+

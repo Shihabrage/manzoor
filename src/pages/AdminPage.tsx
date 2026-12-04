@@ -6,6 +6,7 @@ import {
   Bot,
   FolderTree,
   Inbox,
+  LineChart,
   LogOut,
   MessageSquare,
   Package,
@@ -19,9 +20,10 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AdminChatbotTab } from '@/components/AdminChatbotTab';
 import { AdminImageManager } from '@/components/AdminImageManager';
+import { markAdminBrowser } from '@/lib/analytics';
 import {
   createAdminCategory,
   createAdminProduct,
@@ -33,6 +35,7 @@ import {
   getAdminCategories,
   getAdminChatbotSettings,
   getAdminInquiries,
+  getAdminLeads,
   getAdminMessageThreads,
   getAdminNotificationStatus,
   getAdminOrders,
@@ -63,7 +66,9 @@ import {
 } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
-type Tab = 'stats' | 'orders' | 'products' | 'categories' | 'messages' | 'chatbot' | 'brand' | 'inquiries';
+const AdminAnalyticsTab = lazy(() => import('@/components/AdminAnalyticsTab'));
+
+type Tab = 'stats' | 'analytics' | 'orders' | 'products' | 'categories' | 'messages' | 'chatbot' | 'brand' | 'inquiries';
 const TOKEN_STORAGE_KEY = 'manzoor_admin_token_v1';
 
 function slugify(text: string): string {
@@ -83,6 +88,7 @@ export function AdminPage() {
   const [tab, setTab] = useState<Tab>('stats');
 
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [pendingLeadsCount, setPendingLeadsCount] = useState(0);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -147,7 +153,7 @@ export function AdminPage() {
   const loadAll = useCallback(async (adminToken: string) => {
     setBusy(true);
     try {
-      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg] = await Promise.all([
+      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg, pendingLeads] = await Promise.all([
         getAdminStats(adminToken),
         getAdminOrders(adminToken),
         getAdminProducts(adminToken),
@@ -157,8 +163,10 @@ export function AdminPage() {
         getAdminBrand(adminToken),
         getAdminNotificationStatus(adminToken).catch(() => null),
         getAdminChatbotSettings(adminToken).catch(() => null),
+        getAdminLeads(adminToken, { status: 'Pending' }).catch(() => []),
       ]);
       setStats(st);
+      setPendingLeadsCount(pendingLeads.length);
       setOrders(ord);
       if (knownOrderIdsRef.current === null) {
         knownOrderIdsRef.current = new Set(ord.map((o) => o.id));
@@ -172,6 +180,7 @@ export function AdminPage() {
       setBrandForm(adminBrand);
       if (nStatus) setNotifStatus(nStatus);
       if (botCfg) setChatbotSettings(botCfg);
+      markAdminBrowser(true);
       setAuthReady(true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Admin authentication failed.');
@@ -231,6 +240,7 @@ export function AdminPage() {
     try {
       await verifyAdminToken(candidate);
       sessionStorage.setItem(TOKEN_STORAGE_KEY, candidate);
+      markAdminBrowser(true);
       setToken(candidate);
       setTokenInput('');
     } catch (err) {
@@ -242,6 +252,7 @@ export function AdminPage() {
 
   function handleLogout() {
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    markAdminBrowser(false);
     setToken('');
     setAuthReady(false);
   }
@@ -530,6 +541,7 @@ export function AdminPage() {
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof BarChart3; badge?: number }> = [
     { id: 'stats', label: 'Statistics', icon: BarChart3 },
+    { id: 'analytics', label: 'Data Analytics', icon: LineChart, badge: pendingLeadsCount },
     { id: 'orders', label: 'Orders', icon: ShoppingCart, badge: stats?.orders.pending },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'categories', label: 'Categories', icon: FolderTree },
@@ -671,6 +683,23 @@ export function AdminPage() {
               Dismiss
             </button>
           </div>
+        )}
+
+        {/* TAB 2: DATA ANALYTICS, ABANDONED LEADS & SERVER-SIDE TRACKING */}
+        {tab === 'analytics' && (
+          <Suspense
+            fallback={
+              <div className="border border-[#24483d] bg-[#072a22] p-10 text-center text-xs text-[#c5c3b6]">
+                Loading Data Analytics dashboard…
+              </div>
+            }
+          >
+            <AdminAnalyticsTab
+              token={token}
+              showToast={showToast}
+              onPendingLeadsCount={setPendingLeadsCount}
+            />
+          </Suspense>
         )}
 
         {/* TAB 1: STATISTICS & SALES */}

@@ -1,6 +1,12 @@
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Copy, CreditCard, Gift, Globe, Mail, Send, ShieldCheck, Truck } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { trackBeginCheckout, trackPurchase } from '@/lib/analytics';
+import {
+  getAnalyticsSessionId,
+  getDeviceType,
+  isAdminBrowserSession,
+  trackBeginCheckout,
+  trackPurchase,
+} from '@/lib/analytics';
 import { generateEventId, getAttributionPayload, getMetaCookies } from '@/lib/attribution';
 import { usePageMeta } from '@/lib/seo';
 import {
@@ -8,6 +14,7 @@ import {
   formatBDT,
   formatWhatsAppUrl,
   resolveMediaUrl,
+  savePartialLead,
   sendCustomerMessage,
   type OrderRecord,
 } from '@/lib/store-api';
@@ -41,6 +48,7 @@ export function CheckoutPage() {
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
   const trackedCheckoutRef = useRef(false);
+  const lastLeadSnapshotRef = useRef('');
 
   const bkashNumber = brand.bkash_number || '01762049799';
   const grandTotal = cartSubtotal;
@@ -76,6 +84,50 @@ export function CheckoutPage() {
       grandTotal,
     );
   }, [cart, grandTotal]);
+
+  function capturePartialLeadNow() {
+    if (confirmedOrder || cart.length === 0 || isAdminBrowserSession()) return;
+    const phoneTrim = customerPhone.trim();
+    const emailTrim = customerEmail.trim();
+    const phoneDigits = phoneTrim.replace(/\D/g, '');
+    const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim);
+    if (phoneDigits.length < 7 && !emailValid) return;
+
+    const attribution = getAttributionPayload();
+    const payload = {
+      session_id: getAnalyticsSessionId(),
+      customer_name: customerName.trim(),
+      customer_phone: phoneTrim,
+      customer_email: emailTrim,
+      shipping_address: shippingAddress.trim(),
+      cart_items: cart.map((item) => ({
+        slug: item.slug,
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+      })),
+      cart_value: grandTotal,
+      utm_source: attribution.utm_source || 'direct',
+    };
+    const snapshot = JSON.stringify(payload);
+    if (snapshot === lastLeadSnapshotRef.current) return;
+    lastLeadSnapshotRef.current = snapshot;
+    void savePartialLead(payload);
+  }
+
+  // Debounced partial lead capture when user types into checkout fields
+  useEffect(() => {
+    if (confirmedOrder || cart.length === 0) return;
+    const phoneDigits = customerPhone.replace(/\D/g, '');
+    const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim());
+    if (phoneDigits.length < 7 && !emailValid) return;
+
+    const timer = window.setTimeout(() => {
+      capturePartialLeadNow();
+    }, 900);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerName, customerPhone, customerEmail, shippingAddress, cart, grandTotal, confirmedOrder]);
 
   function handleZoneChange(nextZone: 'inside_dhaka' | 'outside_dhaka' | 'international') {
     setDeliveryZone(nextZone);
@@ -187,6 +239,8 @@ export function CheckoutPage() {
         ...attribution,
         ...metaCookies,
         event_id: eventId,
+        session_id: getAnalyticsSessionId(),
+        device_type: getDeviceType(),
       });
       trackPurchase(order, eventId);
       setConfirmedOrder(order);
@@ -350,6 +404,7 @@ export function CheckoutPage() {
                   maxLength={100}
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
+                  onBlur={capturePartialLeadNow}
                   placeholder="Nusrat Jahan"
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 />
@@ -361,6 +416,7 @@ export function CheckoutPage() {
                   type="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
+                  onBlur={capturePartialLeadNow}
                   placeholder="017XXXXXXXX"
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 />
@@ -371,6 +427,7 @@ export function CheckoutPage() {
                   type="email"
                   value={customerEmail}
                   onChange={(e) => setCustomerEmail(e.target.value)}
+                  onBlur={capturePartialLeadNow}
                   placeholder="you@example.com"
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 />
@@ -408,6 +465,7 @@ export function CheckoutPage() {
                   rows={3}
                   value={shippingAddress}
                   onChange={(e) => setShippingAddress(e.target.value)}
+                  onBlur={capturePartialLeadNow}
                   placeholder="House, Road, Block/Area, Thana, District"
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 />

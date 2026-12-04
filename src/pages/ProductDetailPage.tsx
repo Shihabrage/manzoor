@@ -80,6 +80,48 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
     };
   }, [requestedCategory, productSlug]);
 
+  // Active visible dwell-time tracker (pauses when browser tab is hidden)
+  useEffect(() => {
+    const prod = data?.product;
+    if (!prod) return;
+
+    let accumulatedMs = 0;
+    let visibleSince: number | null = document.hidden ? null : Date.now();
+    let flushed = false;
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (visibleSince !== null) {
+          accumulatedMs += Date.now() - visibleSince;
+          visibleSince = null;
+        }
+      } else if (visibleSince === null) {
+        visibleSince = Date.now();
+      }
+    };
+
+    const flushDwell = () => {
+      if (flushed) return;
+      flushed = true;
+      if (visibleSince !== null) {
+        accumulatedMs += Date.now() - visibleSince;
+        visibleSince = null;
+      }
+      const seconds = Math.round(accumulatedMs / 1000);
+      if (seconds >= 1) {
+        void import('@/lib/analytics').then(({ trackProductDwell }) => trackProductDwell(prod, seconds));
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', flushDwell);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', flushDwell);
+      flushDwell();
+    };
+  }, [data?.product]);
+
   const productJsonLd = useMemo(() => {
     if (!data?.product) return null;
     const p = data.product;
@@ -375,6 +417,11 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
               href={privateViewingUrl}
               target="_blank"
               rel="noreferrer"
+              onClick={() =>
+                void import('@/lib/analytics').then(({ trackWhatsAppClick }) =>
+                  trackWhatsAppClick('private_viewing', product.slug, product.id, product.name),
+                )
+              }
               className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 border border-[#315348] bg-[#041f19] text-[10px] font-medium uppercase tracking-[.16em] text-[#d0cbbb] transition hover:border-[#d3b46e] hover:text-[#e3c88f]"
             >
               Book a Private Viewing · Gulshan Studio or Live Video

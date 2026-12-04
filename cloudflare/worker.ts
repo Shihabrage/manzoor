@@ -1174,6 +1174,64 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
       ).bind(customerPhone, customerName, autoMsg, INTERNAL_SESSION_TOKEN),
     );
   }
+  const sessionId = typeof payload.session_id === 'string' ? payload.session_id.trim().slice(0, 80) : '';
+  const uaHeader = request.headers.get('User-Agent') || '';
+  const deviceType: 'mobile' | 'desktop' =
+    payload.device_type === 'mobile' || payload.device_type === 'desktop'
+      ? payload.device_type
+      : /Mobile|Android|iPhone|iPad|iPod/i.test(uaHeader)
+        ? 'mobile'
+        : 'desktop';
+  const normalizedPhoneDigits = formatWhatsAppIntlDigits(customerPhone);
+  const leadConditions: string[] = [];
+  const leadBinds: unknown[] = [];
+  if (sessionId) {
+    leadConditions.push('session_id = ?');
+    leadBinds.push(sessionId);
+  }
+  if (customerPhone) {
+    leadConditions.push('customer_phone = ?');
+    leadBinds.push(customerPhone);
+  }
+  if (normalizedPhoneDigits && normalizedPhoneDigits !== customerPhone) {
+    leadConditions.push('customer_phone = ?');
+    leadBinds.push(normalizedPhoneDigits);
+  }
+  if (customerEmail) {
+    leadConditions.push('LOWER(customer_email) = LOWER(?)');
+    leadBinds.push(customerEmail);
+  }
+  if (leadConditions.length > 0) {
+    batchStatements.push(
+      env.DB.prepare(
+        `UPDATE abandoned_leads
+         SET status = 'Converted', order_number = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE status != 'Converted' AND (${leadConditions.join(' OR ')})`,
+      ).bind(orderNumber, ...leadBinds),
+    );
+  }
+
+  const firstEntry = resolvedItems[0];
+  batchStatements.push(
+    env.DB.prepare(
+      `INSERT INTO analytics_events (
+        session_id, event_type, event_id, product_id, product_slug, product_name,
+        path, dwell_seconds, value, utm_source, utm_medium, utm_campaign, device_type
+      ) VALUES (?, 'purchase', ?, ?, ?, ?, '/checkout', 0, ?, ?, ?, ?, ?)`,
+    ).bind(
+      sessionId || `order_${orderNumber}`,
+      eventId,
+      firstEntry?.product.id ?? null,
+      firstEntry?.product.slug ?? '',
+      firstEntry?.product.name ?? '',
+      total,
+      utmSource || 'direct',
+      utmMedium || 'direct',
+      utmCampaign,
+      deviceType,
+    ),
+  );
+
   await env.DB.batch(batchStatements);
 
   if (customerEmail && env.BREVO_API_KEY) {
@@ -1193,20 +1251,22 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
     );
   }
 
-  if (env.META_PIXEL_ID && env.META_CAPI_TOKEN) {
-    ctx.waitUntil(
-      sendMetaCapiPurchase(env, request, {
-        eventId,
-        orderNumber,
-        total,
-        customerPhone,
-        customerEmail,
-        fbp: metaFbp,
-        fbc: metaFbc,
-        contentIds: resolvedItems.map((entry) => entry.product.slug),
-      }),
-    );
-  }
+  ctx.waitUntil(
+    dispatchServerSideEvent(env, request, {
+      eventName: 'Purchase',
+      eventId,
+      sessionId: sessionId || `order_${orderNumber}`,
+      orderNumber,
+      value: total,
+      customerPhone,
+      customerEmail,
+      fbp: metaFbp,
+      fbc: metaFbc,
+      sourceUrl: 'https://manzoorbd.com/checkout',
+      contentIds: resolvedItems.map((entry) => entry.product.slug),
+      contentName: firstEntry?.product.name || orderNumber,
+    }),
+  );
 
   ctx.waitUntil(
     notifyAdminNewOrder(env, {
@@ -3013,69 +3073,901 @@ async function handleAdminNotificationTest(request: Request, env: Env): Promise<
   );
 }
 
-// ---------- Optional Server-Side Meta Conversions API (CAPI) ----------
+// ---------- Lean Startup Data Analytics, Abandoned Leads & Server-Side Tracking ----------
 
-async function sendMetaCapiPurchase(
+type TrackingSettingsRow = {
+  key: string;
+  meta_enabled: number;
+  meta_pixel_id: string;
+  meta_capi_token: string;
+  ga4_enabled: number;
+  ga4_measurement_id: string;
+  ga4_api_secret: string;
+  gtm_enabled: number;
+  gtm_container_id: string;
+  clarity_enabled: number;
+  clarity_project_id: string;
+  custom_head_script: string;
+  updated_at?: string;
+};
+
+type AbandonedLeadRow = {
+  id: number;
+  session_id: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email: string;
+  shipping_address: string;
+  cart_items_json: string;
+  cart_value: number;
+  status: 'Pending' | 'Contacted' | 'Converted';
+  order_number: string;
+  utm_source: string;
+  created_at: string;
+  updated_at: string;
+};
+
+const BOT_UA_RE =
+  /bot|crawler|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegrambot|gptbot|oai-searchbot|perplexitybot|claudebot|ahrefs|semrush|mj12bot|dotbot|petalbot|bytespider|curl\/|python-requests|wget\//i;
+
+function isLikelyBot(ua: string): boolean {
+  if (!ua) return false;
+  return BOT_UA_RE.test(ua);
+}
+
+function parseCookieHeader(cookieHeader: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const pair of cookieHeader.split(';')) {
+    const idx = pair.indexOf('=');
+    if (idx > 0) {
+      out[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
+    }
+  }
+  return out;
+}
+
+async function loadTrackingSettings(env: Env): Promise<TrackingSettingsRow> {
+  const fallback: TrackingSettingsRow = {
+    key: 'default',
+    meta_enabled: env.META_PIXEL_ID ? 1 : 0,
+    meta_pixel_id: env.META_PIXEL_ID || '',
+    meta_capi_token: env.META_CAPI_TOKEN || '',
+    ga4_enabled: 0,
+    ga4_measurement_id: '',
+    ga4_api_secret: '',
+    gtm_enabled: 0,
+    gtm_container_id: '',
+    clarity_enabled: 0,
+    clarity_project_id: '',
+    custom_head_script: '',
+  };
+  try {
+    const row = await env.DB.prepare('SELECT * FROM tracking_settings WHERE key = ?')
+      .bind('default')
+      .first<TrackingSettingsRow>();
+    if (!row) return fallback;
+    return {
+      ...row,
+      meta_pixel_id: row.meta_pixel_id || env.META_PIXEL_ID || '',
+      meta_capi_token: row.meta_capi_token || env.META_CAPI_TOKEN || '',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+async function dispatchServerSideEvent(
   env: Env,
   request: Request,
   params: {
+    eventName: 'ViewContent' | 'AddToCart' | 'InitiateCheckout' | 'Purchase';
     eventId: string;
-    orderNumber: string;
-    total: number;
-    customerPhone: string;
-    customerEmail: string;
-    fbp: string;
-    fbc: string;
-    contentIds: string[];
+    sessionId: string;
+    orderNumber?: string;
+    value?: number;
+    customerPhone?: string;
+    customerEmail?: string;
+    fbp?: string;
+    fbc?: string;
+    sourceUrl?: string;
+    contentIds?: string[];
+    contentName?: string;
   },
 ): Promise<void> {
-  if (!env.META_PIXEL_ID || !env.META_CAPI_TOKEN) return;
-  try {
-    const phoneDigits = formatWhatsAppIntlDigits(params.customerPhone);
-    const userData: Record<string, unknown> = {
-      client_ip_address: request.headers.get('CF-Connecting-IP') || undefined,
-      client_user_agent: request.headers.get('User-Agent') || undefined,
-    };
-    if (phoneDigits) userData.ph = [await sha256Hex(phoneDigits.trim().toLowerCase())];
-    if (params.customerEmail) userData.em = [await sha256Hex(params.customerEmail.trim().toLowerCase())];
-    if (params.fbp) userData.fbp = params.fbp;
-    if (params.fbc) userData.fbc = params.fbc;
+  const settings = await loadTrackingSettings(env);
+  const cookies = parseCookieHeader(request.headers.get('Cookie') || '');
+  const fbp = params.fbp || cookies._fbp || '';
+  const fbc = params.fbc || cookies._fbc || '';
+  const clientIp = request.headers.get('CF-Connecting-IP') || undefined;
+  const userAgent = request.headers.get('User-Agent') || undefined;
+  const tasks: Promise<unknown>[] = [];
 
-    await fetch(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(env.META_PIXEL_ID)}/events?access_token=${encodeURIComponent(env.META_CAPI_TOKEN)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          data: [
+  // 1. Meta Conversions API (CAPI)
+  if (settings.meta_enabled && settings.meta_pixel_id && settings.meta_capi_token) {
+    tasks.push(
+      (async () => {
+        try {
+          const userData: Record<string, unknown> = {
+            client_ip_address: clientIp,
+            client_user_agent: userAgent,
+          };
+          const phoneDigits = params.customerPhone ? formatWhatsAppIntlDigits(params.customerPhone) : '';
+          if (phoneDigits) userData.ph = [await sha256Hex(phoneDigits.trim().toLowerCase())];
+          if (params.customerEmail) userData.em = [await sha256Hex(params.customerEmail.trim().toLowerCase())];
+          if (fbp) userData.fbp = fbp;
+          if (fbc) userData.fbc = fbc;
+
+          await fetch(
+            `https://graph.facebook.com/v21.0/${encodeURIComponent(settings.meta_pixel_id)}/events?access_token=${encodeURIComponent(settings.meta_capi_token)}`,
             {
-              event_name: 'Purchase',
-              event_time: Math.floor(Date.now() / 1000),
-              event_id: params.eventId,
-              action_source: 'website',
-              event_source_url: 'https://manzoorbd.com/checkout',
-              user_data: userData,
-              custom_data: {
-                currency: 'BDT',
-                value: params.total,
-                order_id: params.orderNumber,
-                content_type: 'product',
-                content_ids: params.contentIds,
-              },
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                data: [
+                  {
+                    event_name: params.eventName,
+                    event_time: Math.floor(Date.now() / 1000),
+                    event_id: params.eventId,
+                    action_source: 'website',
+                    event_source_url: params.sourceUrl || 'https://manzoorbd.com/',
+                    user_data: userData,
+                    custom_data: {
+                      currency: 'BDT',
+                      value: params.value ?? 0,
+                      content_type: 'product',
+                      content_ids: params.contentIds ?? [],
+                      content_name: params.contentName || undefined,
+                      order_id: params.orderNumber || undefined,
+                    },
+                  },
+                ],
+              }),
             },
-          ],
-        }),
-      },
+          );
+        } catch {
+          // non-fatal background CAPI error
+        }
+      })(),
     );
-  } catch {
-    // non-fatal background telemetry
   }
+
+  // 2. Google Analytics 4 Measurement Protocol (Server-to-Server)
+  if (settings.ga4_enabled && settings.ga4_measurement_id && settings.ga4_api_secret) {
+    const ga4EventMap: Record<typeof params.eventName, string> = {
+      ViewContent: 'view_item',
+      AddToCart: 'add_to_cart',
+      InitiateCheckout: 'begin_checkout',
+      Purchase: 'purchase',
+    };
+    tasks.push(
+      (async () => {
+        try {
+          await fetch(
+            `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(settings.ga4_measurement_id)}&api_secret=${encodeURIComponent(settings.ga4_api_secret)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                client_id: params.sessionId || params.eventId,
+                events: [
+                  {
+                    name: ga4EventMap[params.eventName],
+                    params: {
+                      currency: 'BDT',
+                      value: params.value ?? 0,
+                      transaction_id: params.orderNumber || undefined,
+                      event_id: params.eventId,
+                      items: (params.contentIds ?? []).map((id) => ({
+                        item_id: id,
+                        item_name: params.contentName || id,
+                      })),
+                    },
+                  },
+                ],
+              }),
+            },
+          );
+        } catch {
+          // non-fatal background GA4 MP error
+        }
+      })(),
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+}
+
+async function handlePublicTrackingConfig(request: Request, env: Env): Promise<Response> {
+  const s = await loadTrackingSettings(env);
+  return jsonResponse(
+    {
+      meta_enabled: Boolean(s.meta_enabled && s.meta_pixel_id),
+      meta_pixel_id: s.meta_enabled ? s.meta_pixel_id : '',
+      ga4_enabled: Boolean(s.ga4_enabled && s.ga4_measurement_id),
+      ga4_measurement_id: s.ga4_enabled ? s.ga4_measurement_id : '',
+      gtm_enabled: Boolean(s.gtm_enabled && s.gtm_container_id),
+      gtm_container_id: s.gtm_enabled ? s.gtm_container_id : '',
+      clarity_enabled: Boolean(s.clarity_enabled && s.clarity_project_id),
+      clarity_project_id: s.clarity_enabled ? s.clarity_project_id : '',
+      custom_head_script: s.custom_head_script || '',
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' },
+  );
+}
+
+async function handleTrackEvent(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const ua = request.headers.get('User-Agent') || '';
+  if (isLikelyBot(ua)) {
+    return jsonResponse({ ok: true, ignored: 'bot' }, 202, request, env);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    const text = await request.text();
+    body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    return jsonResponse({ detail: 'Invalid event payload.' }, 400, request, env);
+  }
+
+  const rawType = typeof body.event_type === 'string' ? body.event_type.trim().toLowerCase() : '';
+  const typeAliases: Record<string, string> = {
+    page_view: 'page_view',
+    viewcontent: 'view_content',
+    view_content: 'view_content',
+    view_item: 'view_content',
+    dwell: 'dwell',
+    addtocart: 'add_to_cart',
+    add_to_cart: 'add_to_cart',
+    initiatecheckout: 'initiate_checkout',
+    initiate_checkout: 'initiate_checkout',
+    begin_checkout: 'initiate_checkout',
+    purchase: 'purchase',
+    whatsapp_click: 'whatsapp_click',
+  };
+  const eventType = typeAliases[rawType];
+  if (!eventType) {
+    return jsonResponse({ detail: 'Unsupported event_type.' }, 400, request, env);
+  }
+
+  const sessionId =
+    typeof body.session_id === 'string' && body.session_id.trim()
+      ? body.session_id.trim().slice(0, 80)
+      : `anon_${Date.now().toString(36)}`;
+  const eventId =
+    typeof body.event_id === 'string' && body.event_id.trim()
+      ? body.event_id.trim().slice(0, 80)
+      : `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const productId = typeof body.product_id === 'number' && Number.isFinite(body.product_id) ? Math.floor(body.product_id) : null;
+  const productSlug = typeof body.product_slug === 'string' ? body.product_slug.trim().slice(0, 120) : '';
+  const productName = typeof body.product_name === 'string' ? body.product_name.trim().slice(0, 180) : '';
+  const path = typeof body.path === 'string' ? body.path.trim().slice(0, 220) : '/';
+  const dwellSeconds =
+    typeof body.dwell_seconds === 'number' && Number.isFinite(body.dwell_seconds)
+      ? Math.max(0, Math.min(1800, Math.round(body.dwell_seconds)))
+      : 0;
+  const value = typeof body.value === 'number' && Number.isFinite(body.value) ? Math.max(0, Math.round(body.value)) : 0;
+  const utmSource = typeof body.utm_source === 'string' && body.utm_source.trim() ? body.utm_source.trim().toLowerCase().slice(0, 64) : 'direct';
+  const utmMedium = typeof body.utm_medium === 'string' && body.utm_medium.trim() ? body.utm_medium.trim().toLowerCase().slice(0, 64) : 'direct';
+  const utmCampaign = typeof body.utm_campaign === 'string' ? body.utm_campaign.trim().slice(0, 120) : '';
+  const deviceType: 'mobile' | 'desktop' =
+    body.device_type === 'mobile' || body.device_type === 'desktop'
+      ? body.device_type
+      : /Mobile|Android|iPhone|iPad|iPod/i.test(ua)
+        ? 'mobile'
+        : 'desktop';
+  const fbp = typeof body.fbp === 'string' ? body.fbp.trim().slice(0, 120) : '';
+  const fbc = typeof body.fbc === 'string' ? body.fbc.trim().slice(0, 160) : '';
+  const customerPhone = typeof body.customer_phone === 'string' ? body.customer_phone.trim().slice(0, 40) : '';
+  const customerEmail = typeof body.customer_email === 'string' ? body.customer_email.trim().slice(0, 120) : '';
+  const sourceUrl = typeof body.source_url === 'string' ? body.source_url.trim().slice(0, 320) : `https://manzoorbd.com${path}`;
+  const contentIds = Array.isArray(body.content_ids)
+    ? body.content_ids.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 20)
+    : productSlug
+      ? [productSlug]
+      : [];
+
+  // Process DB persistence and server-to-server CAPI/GA4 forwarding asynchronously (non-blocking)
+  ctx.waitUntil(
+    (async () => {
+      try {
+        await env.DB.prepare(
+          `INSERT INTO analytics_events (
+            session_id, event_type, event_id, product_id, product_slug, product_name,
+            path, dwell_seconds, value, utm_source, utm_medium, utm_campaign, device_type
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(
+            sessionId,
+            eventType,
+            eventId,
+            productId,
+            productSlug,
+            productName,
+            path,
+            dwellSeconds,
+            value,
+            utmSource,
+            utmMedium,
+            utmCampaign,
+            deviceType,
+          )
+          .run();
+      } catch {
+        // never crash background telemetry
+      }
+
+      const capiNameMap: Record<string, 'ViewContent' | 'AddToCart' | 'InitiateCheckout' | 'Purchase' | undefined> = {
+        view_content: 'ViewContent',
+        add_to_cart: 'AddToCart',
+        initiate_checkout: 'InitiateCheckout',
+        purchase: 'Purchase',
+      };
+      const capiEventName = capiNameMap[eventType];
+      if (capiEventName) {
+        await dispatchServerSideEvent(env, request, {
+          eventName: capiEventName,
+          eventId,
+          sessionId,
+          value,
+          customerPhone,
+          customerEmail,
+          fbp,
+          fbc,
+          sourceUrl,
+          contentIds,
+          contentName: productName || productSlug,
+        });
+      }
+    })(),
+  );
+
+  return jsonResponse({ ok: true, event_id: eventId }, 202, request, env);
+}
+
+async function parseJsonBody<T>(request: Request): Promise<T | null> {
+  try {
+    const text = await request.text();
+    if (!text) return null;
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function handlePartialLead(request: Request, env: Env): Promise<Response> {
+  const payload = await parseJsonBody<Record<string, unknown>>(request);
+  if (!payload) return jsonResponse({ detail: 'Invalid payload.' }, 400, request, env);
+
+  const sessionId = typeof payload.session_id === 'string' ? payload.session_id.trim().slice(0, 80) : '';
+  const customerName = typeof payload.customer_name === 'string' ? payload.customer_name.trim().slice(0, 120) : '';
+  const customerPhone = typeof payload.customer_phone === 'string' ? payload.customer_phone.trim().slice(0, 40) : '';
+  const customerEmail = typeof payload.customer_email === 'string' ? payload.customer_email.trim().slice(0, 140) : '';
+  const shippingAddress = typeof payload.shipping_address === 'string' ? payload.shipping_address.trim().slice(0, 400) : '';
+  const utmSource = typeof payload.utm_source === 'string' && payload.utm_source.trim() ? payload.utm_source.trim().toLowerCase().slice(0, 64) : 'direct';
+
+  const phoneDigits = customerPhone.replace(/\D/g, '');
+  const hasValidPhone = phoneDigits.length >= 7;
+  const hasValidEmail = EMAIL_RE.test(customerEmail);
+  if (!hasValidPhone && !hasValidEmail) {
+    return jsonResponse({ ok: false, skipped: 'phone_or_email_required' }, 200, request, env);
+  }
+
+  const rawItems: unknown[] = Array.isArray(payload.cart_items) ? payload.cart_items : [];
+  const normalizedItems = rawItems
+    .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+    .slice(0, 20)
+    .map((it) => ({
+      slug: typeof it.slug === 'string' ? it.slug.slice(0, 120) : '',
+      name: typeof it.name === 'string' ? it.name.slice(0, 160) : '',
+      quantity: typeof it.quantity === 'number' ? Math.max(1, Math.floor(it.quantity)) : 1,
+      price: typeof it.price === 'number' ? Math.max(0, Math.round(it.price)) : 0,
+    }))
+    .filter((it) => Boolean(it.name || it.slug));
+
+  const cartValue =
+    typeof payload.cart_value === 'number' && Number.isFinite(payload.cart_value)
+      ? Math.max(0, Math.round(payload.cart_value))
+      : normalizedItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
+
+  const matchConds: string[] = [];
+  const matchBinds: unknown[] = [];
+  if (sessionId) {
+    matchConds.push('session_id = ?');
+    matchBinds.push(sessionId);
+  }
+  if (hasValidPhone) {
+    matchConds.push('customer_phone = ?');
+    matchBinds.push(customerPhone);
+  }
+  if (hasValidEmail) {
+    matchConds.push('LOWER(customer_email) = LOWER(?)');
+    matchBinds.push(customerEmail);
+  }
+
+  const existing =
+    matchConds.length > 0
+      ? await env.DB.prepare(
+          `SELECT id, status FROM abandoned_leads
+           WHERE status != 'Converted' AND (${matchConds.join(' OR ')})
+           ORDER BY id DESC LIMIT 1`,
+        )
+          .bind(...matchBinds)
+          .first<{ id: number; status: string }>()
+      : null;
+
+  if (existing) {
+    await env.DB.prepare(
+      `UPDATE abandoned_leads
+       SET session_id = CASE WHEN ? != '' THEN ? ELSE session_id END,
+           customer_name = CASE WHEN ? != '' THEN ? ELSE customer_name END,
+           customer_phone = CASE WHEN ? != '' THEN ? ELSE customer_phone END,
+           customer_email = CASE WHEN ? != '' THEN ? ELSE customer_email END,
+           shipping_address = CASE WHEN ? != '' THEN ? ELSE shipping_address END,
+           cart_items_json = ?,
+           cart_value = ?,
+           utm_source = CASE WHEN ? != 'direct' THEN ? ELSE utm_source END,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id = ?`,
+    )
+      .bind(
+        sessionId,
+        sessionId,
+        customerName,
+        customerName,
+        customerPhone,
+        customerPhone,
+        customerEmail,
+        customerEmail,
+        shippingAddress,
+        shippingAddress,
+        JSON.stringify(normalizedItems),
+        cartValue,
+        utmSource,
+        utmSource,
+        existing.id,
+      )
+      .run();
+    return jsonResponse({ ok: true, id: existing.id, updated: true }, 200, request, env);
+  }
+
+  const inserted = await env.DB.prepare(
+    `INSERT INTO abandoned_leads (
+      session_id, customer_name, customer_phone, customer_email, shipping_address,
+      cart_items_json, cart_value, status, utm_source
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?)`,
+  )
+    .bind(
+      sessionId,
+      customerName,
+      customerPhone,
+      customerEmail,
+      shippingAddress,
+      JSON.stringify(normalizedItems),
+      cartValue,
+      utmSource,
+    )
+    .run();
+
+  return jsonResponse({ ok: true, id: inserted.meta.last_row_id, created: true }, 201, request, env);
+}
+
+async function handleAdminAnalytics(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const rawRange = (url.searchParams.get('range') || 'monthly').trim().toLowerCase();
+  const range: 'weekly' | 'monthly' | 'overall' =
+    rawRange === 'weekly' || rawRange === 'monthly' || rawRange === 'overall' ? rawRange : 'monthly';
+
+  const cutoffIso =
+    range === 'weekly'
+      ? new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+      : range === 'monthly'
+        ? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+        : '1970-01-01T00:00:00.000Z';
+
+  const [
+    orderSummary,
+    salesTrend,
+    topProducts,
+    interestProducts,
+    funnelCounts,
+    trafficEvents,
+    trafficOrders,
+    deviceBreakdown,
+    pendingLeadsRow,
+  ] = await Promise.all([
+    env.DB.prepare(
+      `SELECT
+        COUNT(*) AS total_orders,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS total_revenue,
+        SUM(CASE WHEN status != 'cancelled' THEN 1 ELSE 0 END) AS active_orders
+       FROM orders
+       WHERE created_at >= ?`,
+    )
+      .bind(cutoffIso)
+      .first<{ total_orders: number; total_revenue: number; active_orders: number }>(),
+    env.DB.prepare(
+      `SELECT
+        substr(created_at, 1, 10) AS day,
+        COUNT(*) AS orders,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS revenue
+       FROM orders
+       WHERE created_at >= ?
+       GROUP BY substr(created_at, 1, 10)
+       ORDER BY day ASC`,
+    )
+      .bind(cutoffIso)
+      .all<{ day: string; orders: number; revenue: number }>(),
+    env.DB.prepare(
+      `SELECT
+        oi.product_slug,
+        oi.product_name,
+        oi.category_slug,
+        COALESCE(SUM(oi.quantity), 0) AS units_sold,
+        COALESCE(SUM(oi.line_total), 0) AS revenue
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       WHERE o.status != 'cancelled' AND o.created_at >= ?
+       GROUP BY oi.product_slug, oi.product_name, oi.category_slug
+       ORDER BY revenue DESC, units_sold DESC
+       LIMIT 10`,
+    )
+      .bind(cutoffIso)
+      .all<{ product_slug: string; product_name: string; category_slug: string; units_sold: number; revenue: number }>(),
+    env.DB.prepare(
+      `SELECT
+        product_slug,
+        MAX(product_name) AS product_name,
+        MAX(product_id) AS product_id,
+        SUM(CASE WHEN event_type = 'view_content' THEN 1 ELSE 0 END) AS views,
+        COUNT(DISTINCT CASE WHEN event_type = 'view_content' THEN session_id END) AS unique_sessions,
+        COALESCE(ROUND(AVG(CASE WHEN event_type = 'dwell' AND dwell_seconds > 0 THEN dwell_seconds END)), 0) AS avg_dwell_seconds,
+        SUM(CASE WHEN event_type = 'add_to_cart' THEN 1 ELSE 0 END) AS add_to_carts,
+        SUM(CASE WHEN event_type = 'whatsapp_click' THEN 1 ELSE 0 END) AS whatsapp_clicks
+       FROM analytics_events
+       WHERE created_at >= ? AND product_slug != ''
+       GROUP BY product_slug
+       ORDER BY views DESC, avg_dwell_seconds DESC
+       LIMIT 12`,
+    )
+      .bind(cutoffIso)
+      .all<{
+        product_slug: string;
+        product_name: string;
+        product_id: number | null;
+        views: number;
+        unique_sessions: number;
+        avg_dwell_seconds: number;
+        add_to_carts: number;
+        whatsapp_clicks: number;
+      }>(),
+    env.DB.prepare(
+      `SELECT
+        COUNT(DISTINCT session_id) AS unique_visitors,
+        COUNT(DISTINCT CASE WHEN event_type = 'view_content' THEN session_id END) AS product_view_sessions,
+        COUNT(DISTINCT CASE WHEN event_type = 'add_to_cart' THEN session_id END) AS add_to_cart_sessions,
+        COUNT(DISTINCT CASE WHEN event_type = 'initiate_checkout' THEN session_id END) AS checkout_sessions,
+        COUNT(DISTINCT CASE WHEN event_type = 'purchase' THEN session_id END) AS purchase_sessions,
+        SUM(CASE WHEN event_type = 'whatsapp_click' THEN 1 ELSE 0 END) AS whatsapp_clicks
+       FROM analytics_events
+       WHERE created_at >= ?`,
+    )
+      .bind(cutoffIso)
+      .first<{
+        unique_visitors: number;
+        product_view_sessions: number;
+        add_to_cart_sessions: number;
+        checkout_sessions: number;
+        purchase_sessions: number;
+        whatsapp_clicks: number;
+      }>(),
+    env.DB.prepare(
+      `SELECT
+        COALESCE(NULLIF(utm_source, ''), 'direct') AS source,
+        COALESCE(NULLIF(utm_medium, ''), 'direct') AS medium,
+        COALESCE(utm_campaign, '') AS campaign,
+        COUNT(DISTINCT session_id) AS visits
+       FROM analytics_events
+       WHERE created_at >= ?
+       GROUP BY source, medium, campaign
+       ORDER BY visits DESC
+       LIMIT 15`,
+    )
+      .bind(cutoffIso)
+      .all<{ source: string; medium: string; campaign: string; visits: number }>(),
+    env.DB.prepare(
+      `SELECT
+        COALESCE(NULLIF(utm_source, ''), 'direct') AS source,
+        COALESCE(NULLIF(utm_medium, ''), 'direct') AS medium,
+        COALESCE(utm_campaign, '') AS campaign,
+        COUNT(*) AS orders,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS revenue
+       FROM orders
+       WHERE created_at >= ?
+       GROUP BY source, medium, campaign`,
+    )
+      .bind(cutoffIso)
+      .all<{ source: string; medium: string; campaign: string; orders: number; revenue: number }>(),
+    env.DB.prepare(
+      `SELECT
+        device_type AS device,
+        COUNT(DISTINCT session_id) AS visits
+       FROM analytics_events
+       WHERE created_at >= ?
+       GROUP BY device_type`,
+    )
+      .bind(cutoffIso)
+      .all<{ device: 'mobile' | 'desktop'; visits: number }>(),
+    env.DB.prepare(`SELECT COUNT(*) AS cnt FROM abandoned_leads WHERE status = 'Pending'`).first<{ cnt: number }>(),
+  ]);
+
+  const totalRevenue = orderSummary?.total_revenue ?? 0;
+  const totalOrders = orderSummary?.active_orders ?? 0;
+  const aov = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+  const uniqueVisitors = Math.max(funnelCounts?.unique_visitors ?? 0, funnelCounts?.product_view_sessions ?? 0, totalOrders);
+  const conversionRate = uniqueVisitors > 0 ? Number(((totalOrders / uniqueVisitors) * 100).toFixed(2)) : 0;
+
+  const pvCount = funnelCounts?.product_view_sessions ?? 0;
+  const atcCount = funnelCounts?.add_to_cart_sessions ?? 0;
+  const coCount = funnelCounts?.checkout_sessions ?? 0;
+  const purCount = Math.max(funnelCounts?.purchase_sessions ?? 0, totalOrders);
+  const baseFunnel = Math.max(pvCount, atcCount, coCount, purCount, 1);
+
+  const funnel = [
+    { step: 'Product View', count: pvCount, rate_from_prev: 100, rate_from_start: Math.round((pvCount / baseFunnel) * 100) },
+    {
+      step: 'Add to Cart',
+      count: atcCount,
+      rate_from_prev: pvCount > 0 ? Math.round((atcCount / pvCount) * 100) : 0,
+      rate_from_start: Math.round((atcCount / baseFunnel) * 100),
+    },
+    {
+      step: 'Checkout',
+      count: coCount,
+      rate_from_prev: atcCount > 0 ? Math.round((coCount / atcCount) * 100) : 0,
+      rate_from_start: Math.round((coCount / baseFunnel) * 100),
+    },
+    {
+      step: 'Purchase',
+      count: purCount,
+      rate_from_prev: coCount > 0 ? Math.round((purCount / coCount) * 100) : 0,
+      rate_from_start: Math.round((purCount / baseFunnel) * 100),
+    },
+  ];
+
+  // Merge traffic visits with order revenue per source/medium/campaign
+  const trafficMap = new Map<string, { source: string; medium: string; campaign: string; visits: number; orders: number; revenue: number }>();
+  for (const row of trafficEvents.results ?? []) {
+    const key = `${row.source}|${row.medium}|${row.campaign}`;
+    trafficMap.set(key, {
+      source: row.source,
+      medium: row.medium,
+      campaign: row.campaign,
+      visits: row.visits,
+      orders: 0,
+      revenue: 0,
+    });
+  }
+  for (const row of trafficOrders.results ?? []) {
+    const key = `${row.source}|${row.medium}|${row.campaign}`;
+    const existing = trafficMap.get(key);
+    if (existing) {
+      existing.orders += row.orders;
+      existing.revenue += row.revenue;
+    } else {
+      trafficMap.set(key, {
+        source: row.source,
+        medium: row.medium,
+        campaign: row.campaign,
+        visits: row.orders,
+        orders: row.orders,
+        revenue: row.revenue,
+      });
+    }
+  }
+  const trafficSources = Array.from(trafficMap.values())
+    .sort((a, b) => b.revenue - a.revenue || b.visits - a.visits)
+    .slice(0, 12);
+
+  const mobileVisits = (deviceBreakdown.results ?? []).find((d) => d.device === 'mobile')?.visits ?? 0;
+  const desktopVisits = (deviceBreakdown.results ?? []).find((d) => d.device === 'desktop')?.visits ?? 0;
+  const totalDeviceVisits = Math.max(mobileVisits + desktopVisits, 1);
+
+  return jsonResponse(
+    {
+      range,
+      kpis: {
+        total_revenue: totalRevenue,
+        total_orders: totalOrders,
+        aov,
+        conversion_rate: conversionRate,
+        unique_visitors: uniqueVisitors,
+        whatsapp_clicks: funnelCounts?.whatsapp_clicks ?? 0,
+        pending_leads: pendingLeadsRow?.cnt ?? 0,
+      },
+      sales_trend: salesTrend.results ?? [],
+      top_products: topProducts.results ?? [],
+      highest_interest_products: interestProducts.results ?? [],
+      funnel,
+      traffic_sources: trafficSources,
+      devices: [
+        { device: 'Mobile', visits: mobileVisits, share_pct: Math.round((mobileVisits / totalDeviceVisits) * 100) },
+        { device: 'Desktop', visits: desktopVisits, share_pct: Math.round((desktopVisits / totalDeviceVisits) * 100) },
+      ],
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store' },
+  );
+}
+
+async function handleAdminLeads(request: Request, env: Env, idParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const url = new URL(request.url);
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const statusFilter = (url.searchParams.get('status') || '').trim();
+
+    const conditions: string[] = [];
+    const binds: unknown[] = [];
+    if (statusFilter && ['Pending', 'Contacted', 'Converted'].includes(statusFilter)) {
+      conditions.push('status = ?');
+      binds.push(statusFilter);
+    }
+    if (q) {
+      conditions.push('(LOWER(customer_name) LIKE ? OR LOWER(customer_phone) LIKE ? OR LOWER(customer_email) LIKE ?)');
+      const like = `%${q}%`;
+      binds.push(like, like, like);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = await env.DB.prepare(
+      `SELECT * FROM abandoned_leads ${where} ORDER BY updated_at DESC, id DESC LIMIT 200`,
+    )
+      .bind(...binds)
+      .all<AbandonedLeadRow>();
+
+    const formatted = (rows.results ?? []).map((row) => {
+      let cartItems: Array<{ slug: string; name: string; quantity: number; price: number }> = [];
+      try {
+        const parsed = JSON.parse(row.cart_items_json);
+        if (Array.isArray(parsed)) cartItems = parsed;
+      } catch {
+        // empty fallback
+      }
+      return {
+        id: row.id,
+        session_id: row.session_id,
+        customer_name: row.customer_name,
+        customer_phone: row.customer_phone,
+        customer_email: row.customer_email,
+        shipping_address: row.shipping_address,
+        cart_items: cartItems,
+        cart_value: row.cart_value,
+        status: row.status,
+        order_number: row.order_number,
+        utm_source: row.utm_source,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      };
+    });
+
+    return jsonResponse(formatted, 200, request, env, { 'Cache-Control': 'no-store' });
+  }
+
+  if ((request.method === 'PATCH' || request.method === 'PUT') && idParam) {
+    const leadId = Number(idParam);
+    if (!Number.isInteger(leadId) || leadId <= 0) {
+      return jsonResponse({ detail: 'Invalid lead ID.' }, 400, request, env);
+    }
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    const nextStatus = typeof payload?.status === 'string' ? payload.status.trim() : '';
+    if (!['Pending', 'Contacted', 'Converted'].includes(nextStatus)) {
+      return jsonResponse({ detail: 'Status must be Pending, Contacted, or Converted.' }, 400, request, env);
+    }
+    await env.DB.prepare(
+      `UPDATE abandoned_leads SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
+    )
+      .bind(nextStatus, leadId)
+      .run();
+    return jsonResponse({ ok: true, id: leadId, status: nextStatus }, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminTrackingSettings(request: Request, env: Env): Promise<Response> {
+  if (request.method === 'GET') {
+    const s = await loadTrackingSettings(env);
+    return jsonResponse(
+      {
+        meta_enabled: Boolean(s.meta_enabled),
+        meta_pixel_id: s.meta_pixel_id,
+        meta_capi_token: s.meta_capi_token,
+        ga4_enabled: Boolean(s.ga4_enabled),
+        ga4_measurement_id: s.ga4_measurement_id,
+        ga4_api_secret: s.ga4_api_secret,
+        gtm_enabled: Boolean(s.gtm_enabled),
+        gtm_container_id: s.gtm_container_id,
+        clarity_enabled: Boolean(s.clarity_enabled),
+        clarity_project_id: s.clarity_project_id,
+        custom_head_script: s.custom_head_script,
+        updated_at: s.updated_at || '',
+      },
+      200,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  if (request.method === 'PUT' || request.method === 'PATCH') {
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    if (!payload) return jsonResponse({ detail: 'Invalid settings payload.' }, 400, request, env);
+
+    const metaEnabled = payload.meta_enabled ? 1 : 0;
+    const metaPixelId = typeof payload.meta_pixel_id === 'string' ? payload.meta_pixel_id.trim().slice(0, 64) : '';
+    const metaCapiToken = typeof payload.meta_capi_token === 'string' ? payload.meta_capi_token.trim().slice(0, 500) : '';
+    const ga4Enabled = payload.ga4_enabled ? 1 : 0;
+    const ga4MeasurementId = typeof payload.ga4_measurement_id === 'string' ? payload.ga4_measurement_id.trim().slice(0, 64) : '';
+    const ga4ApiSecret = typeof payload.ga4_api_secret === 'string' ? payload.ga4_api_secret.trim().slice(0, 200) : '';
+    const gtmEnabled = payload.gtm_enabled ? 1 : 0;
+    const gtmContainerId = typeof payload.gtm_container_id === 'string' ? payload.gtm_container_id.trim().slice(0, 64) : '';
+    const clarityEnabled = payload.clarity_enabled ? 1 : 0;
+    const clarityProjectId = typeof payload.clarity_project_id === 'string' ? payload.clarity_project_id.trim().slice(0, 64) : '';
+    const customHeadScript = typeof payload.custom_head_script === 'string' ? payload.custom_head_script.trim().slice(0, 8000) : '';
+
+    await env.DB.prepare(
+      `INSERT INTO tracking_settings (
+        key, meta_enabled, meta_pixel_id, meta_capi_token,
+        ga4_enabled, ga4_measurement_id, ga4_api_secret,
+        gtm_enabled, gtm_container_id,
+        clarity_enabled, clarity_project_id, custom_head_script, updated_at
+      ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      ON CONFLICT(key) DO UPDATE SET
+        meta_enabled = excluded.meta_enabled,
+        meta_pixel_id = excluded.meta_pixel_id,
+        meta_capi_token = excluded.meta_capi_token,
+        ga4_enabled = excluded.ga4_enabled,
+        ga4_measurement_id = excluded.ga4_measurement_id,
+        ga4_api_secret = excluded.ga4_api_secret,
+        gtm_enabled = excluded.gtm_enabled,
+        gtm_container_id = excluded.gtm_container_id,
+        clarity_enabled = excluded.clarity_enabled,
+        clarity_project_id = excluded.clarity_project_id,
+        custom_head_script = excluded.custom_head_script,
+        updated_at = excluded.updated_at`,
+    )
+      .bind(
+        metaEnabled,
+        metaPixelId,
+        metaCapiToken,
+        ga4Enabled,
+        ga4MeasurementId,
+        ga4ApiSecret,
+        gtmEnabled,
+        gtmContainerId,
+        clarityEnabled,
+        clarityProjectId,
+        customHeadScript,
+      )
+      .run();
+
+    return jsonResponse({ ok: true }, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
 }
 
 // ---------- Dynamic Sitemap, AI Catalog (/llms.txt), Merchant Feed & Edge GEO/SEO Injection ----------
 
 const PAGE_CSP =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://connect.facebook.net https://www.clarity.ms https://scripts.clarity.ms; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://connect.facebook.net https://www.clarity.ms https://scripts.clarity.ms https://analytics.tiktok.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 async function handleDynamicSitemap(env: Env): Promise<Response> {
   const origin = 'https://manzoorbd.com';
@@ -3668,6 +4560,24 @@ export default {
     if ((pathname === '/api/v1/inquiries' || pathname === '/api/v1/inquiries/') && request.method === 'POST') {
       return handleCreateInquiry(request, env);
     }
+    if (
+      (pathname === '/api/tracking/event' ||
+        pathname === '/api/tracking/event/' ||
+        pathname === '/api/v1/tracking/event' ||
+        pathname === '/api/v1/tracking/event/') &&
+      request.method === 'POST'
+    ) {
+      return handleTrackEvent(request, env, ctx);
+    }
+    if (
+      (pathname === '/api/v1/tracking/public-config' || pathname === '/api/v1/tracking/public-config/') &&
+      request.method === 'GET'
+    ) {
+      return handlePublicTrackingConfig(request, env);
+    }
+    if ((pathname === '/api/v1/leads/partial' || pathname === '/api/v1/leads/partial/') && request.method === 'POST') {
+      return handlePartialLead(request, env);
+    }
 
     // Admin APIs (Bearer ADMIN_API_TOKEN)
     if (pathname.startsWith('/api/v1/admin/')) {
@@ -3691,6 +4601,17 @@ export default {
       }
       if ((pathname === '/api/v1/admin/stats' || pathname === '/api/v1/admin/stats/') && request.method === 'GET') {
         return handleAdminStats(request, env);
+      }
+      if ((pathname === '/api/v1/admin/analytics' || pathname === '/api/v1/admin/analytics/') && request.method === 'GET') {
+        return handleAdminAnalytics(request, env);
+      }
+      if (pathname === '/api/v1/admin/leads' || pathname === '/api/v1/admin/leads/') {
+        return handleAdminLeads(request, env);
+      }
+      const leadMatch = pathname.match(/^\/api\/v1\/admin\/leads\/(\d+)\/?$/);
+      if (leadMatch) return handleAdminLeads(request, env, leadMatch[1]);
+      if (pathname === '/api/v1/admin/tracking-settings' || pathname === '/api/v1/admin/tracking-settings/') {
+        return handleAdminTrackingSettings(request, env);
       }
       if (pathname === '/api/v1/admin/brand' || pathname === '/api/v1/admin/brand/') {
         if (request.method === 'GET') return handleGetBrand(request, env, true);
