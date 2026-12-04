@@ -239,7 +239,7 @@ export const AVAILABLE_PRODUCT_IMAGES = [
   '/images/products/scarf-jamdani-silk.webp',
   '/images/products/scarf-emerald-shawl.webp',
   '/images/products/scarf-champagne-stole.webp',
-  '/images/products/everyday-loose-bracelet.webp',
+  '/images/products/everyday-seoul-bracelet-v2.webp',
   '/images/products/everyday-gold-payel.webp',
   '/images/products/everyday-hand-rings.webp',
 ];
