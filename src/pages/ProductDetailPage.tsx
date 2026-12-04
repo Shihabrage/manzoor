@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronRight,
+  Gift,
   Heart,
   Minus,
   Plus,
@@ -317,7 +318,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
           <p className="mt-5 text-[13px] leading-[1.9] text-[#d0cbbb]">{product.description}</p>
 
-          {/* Heirloom Material, Specifications & Lifetime Care */}
+          {/* Heirloom Material, Specifications, Sensory Fit & Lifetime Care */}
           <dl className="mt-6 grid gap-4 border border-[#24483d] bg-[#082f26] p-4 text-xs sm:grid-cols-2">
             {product.material && (
               <div>
@@ -327,10 +328,20 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
             )}
             {product.dimensions && (
               <div>
-                <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Dimensions</dt>
+                <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Dimensions &amp; Fit</dt>
                 <dd className="mt-1 leading-relaxed text-[#e8e3d8]">{product.dimensions}</dd>
               </div>
             )}
+            <div className="border-t border-[#24483d] pt-3 sm:col-span-2">
+              <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">How It Feels &amp; What Fits</dt>
+              <dd className="mt-1 leading-relaxed text-[#e8e3d8]">
+                {product.category_slug === 'handbags'
+                  ? 'Structured yet balanced for effortless shoulder or hand carry without losing its line. Thoughtfully proportioned for your smartphone, wallet, sunglasses, and daily essentials from Gulshan meetings to evening dawats.'
+                  : product.category_slug === 'scarves'
+                    ? 'Breathable, feather-light weave designed to drape smoothly without slipping in Dhaka weather—tailored for effortless modest elegance across Eid, receptions, and refined evenings.'
+                    : 'Feather-light, skin-kind 925 sterling silver beneath 2.5-micron 18k champagne-gold vermeil—crafted for quiet daily wear in Dhaka humidity and backed by complimentary lifetime re-polishing.'}
+              </dd>
+            </div>
             <div className="border-t border-[#24483d] pt-3 sm:col-span-2">
               <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Lifetime Care</dt>
               <dd className="mt-1 leading-relaxed text-[#d0cbbb]">
@@ -400,6 +411,14 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
             </button>
           )}
 
+          {/* Inline Zero-Regret Risk Reversal */}
+          <div className="mt-3 flex items-start gap-2.5 border border-[#2b5245] bg-[#041f19] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#d0cbbb]">
+            <ShieldCheck size={15} className="mt-0.5 shrink-0 text-[#b9d9ba]" />
+            <span>
+              <strong className="text-[#f3eddf]">Dhaka Open-Box Inspection:</strong> Check leather grain, drape, or finish in person before paying on Cash on Delivery · <strong className="text-[#f3eddf]">7-Day Effortless Exchange</strong>.
+            </span>
+          </div>
+
           {privateViewingUrl && (
             <a
               href={privateViewingUrl}
@@ -411,6 +430,31 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
               <ArrowUpRight size={13} />
             </a>
           )}
+
+          {/* Inside Your MANZOOR Keepsake Box (Self-Gifting Unboxing Ritual) */}
+          <div className="mt-6 border border-[#d3b46e]/35 bg-[#041f19] p-4">
+            <div className="flex items-center gap-2">
+              <Gift size={15} className="text-[#d0ae68]" />
+              <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Inside Your MANZOOR Keepsake Box</p>
+            </div>
+            <ul className="mt-2.5 grid gap-1.5 text-[11px] text-[#d0cbbb] sm:grid-cols-2">
+              <li className="flex items-center gap-1.5">
+                <Check size={12} className="shrink-0 text-[#d0ae68]" /> Signature emerald keepsake box
+              </li>
+              <li className="flex items-center gap-1.5">
+                <Check size={12} className="shrink-0 text-[#d0ae68]" />{' '}
+                {product.category_slug === 'everyday-jewelry'
+                  ? 'Suede-lined anti-tarnish jewel pouch'
+                  : 'Breathable cotton dust bag & tissue'}
+              </li>
+              <li className="flex items-center gap-1.5">
+                <Check size={12} className="shrink-0 text-[#d0ae68]" /> Authenticity &amp; lifetime care card
+              </li>
+              <li className="flex items-center gap-1.5">
+                <Check size={12} className="shrink-0 text-[#d0ae68]" /> Optional handwritten gift note at checkout
+              </li>
+            </ul>
+          </div>
 
           {/* Delivery, Care & Payment Info */}
           <div className="mt-7 space-y-2.5 border-t border-[#24483d] pt-5 text-xs text-[#c5c3b6]">
