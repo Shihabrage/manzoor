@@ -8,10 +8,10 @@ import { useStore } from '@/lib/store-context';
 export function HomePage() {
   const { navigate, brand, categories, products, loading } = useStore();
   usePageMeta({
-    title: 'MANZOOR — Luxury Handbags & Hijab · Gulshan, Dhaka',
+    title: 'MANZOOR — Handbags, Hijab & Everyday Jewelry · Gulshan, Dhaka',
     description:
       brand.hero_description ||
-      'MANZOOR — Luxury house rooted in Gulshan, Dhaka crafting heirloom calfskin handbags and modest hijabs for Bangladeshi women.',
+      'MANZOOR — Luxury house rooted in Gulshan, Dhaka crafting heirloom calfskin handbags, modest hijabs, and everyday bracelets, leg payels & hand rings.',
     canonicalPath: '/',
   });
   const [inquiry, setInquiry] = useState<ContactInquiry>({

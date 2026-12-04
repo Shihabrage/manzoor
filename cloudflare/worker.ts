@@ -595,6 +595,7 @@ function stockImageCategory(imageUrl: string): string | null {
   if (!imageUrl.startsWith('/images/products/')) return null;
   const filename = imageUrl.slice('/images/products/'.length).toLowerCase();
   if (filename.startsWith('bag-') || filename === 'hero-emerald-tote.webp') return 'handbags';
+  if (filename.startsWith('everyday-')) return 'everyday-jewelry';
   if (filename.startsWith('jewelry-') || filename.startsWith('acc-')) return 'jewelry';
   if (filename.startsWith('scarf-') || filename.startsWith('hijab-')) return 'scarves';
   return null;
@@ -2506,9 +2507,9 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
     const catSlug = decodeURIComponent(categoryMatch[1]).trim().toLowerCase();
     if (catSlug === 'all') {
       meta = {
-        title: 'All Creations — Luxury Handbags & Hijab | MANZOOR',
+        title: 'All Creations — Handbags, Hijab & Everyday Jewelry | MANZOOR',
         description:
-          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin handbags and modest Jamdani silk & cashmere hijabs with lifetime care.',
+          'Explore MANZOOR creations rooted in Gulshan, Dhaka: full-grain calfskin handbags, modest silk & cashmere hijabs, and everyday loose hand bracelets, payels & hand rings.',
         canonicalUrl: `${origin}/product/all`,
         imageUrl: `${origin}/images/og-cover.jpg`,
       };

@@ -239,6 +239,9 @@ export const AVAILABLE_PRODUCT_IMAGES = [
   '/images/products/scarf-jamdani-silk.webp',
   '/images/products/scarf-emerald-shawl.webp',
   '/images/products/scarf-champagne-stole.webp',
+  '/images/products/everyday-loose-bracelet.webp',
+  '/images/products/everyday-gold-payel.webp',
+  '/images/products/everyday-hand-rings.webp',
 ];
 
 export const DEFAULT_BRAND_CONTENT: BrandContent = {
@@ -248,15 +251,15 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   hero_eyebrow: 'The MANZOOR collection · Gulshan, Dhaka',
   hero_title: 'The art of carrying',
   hero_accent: 'beautifully.',
-  hero_description: 'A considered collection of women’s handbags and modest hijabs—shaped by quiet confidence, enduring design, and the artistry of Bangladesh.',
+  hero_description: 'A considered collection of women’s handbags, modest hijabs, and everyday jewelry—shaped by quiet confidence, enduring design, and the artistry of Bangladesh.',
   hero_image: '/images/products/hero-emerald-tote.webp',
   hero_image_alt: 'Deep emerald structured calfskin leather handbag on travertine stone',
   collection_eyebrow: 'Curated by category',
   collection_heading: 'Shop the collection',
-  collection_description: 'Explore our two signature collections—handcrafted leather handbags and modest hijabs backed by complimentary lifetime care.',
+  collection_description: 'Explore our three signature collections—handcrafted leather handbags, modest hijabs, and everyday bracelets, payels & hand rings backed by complimentary lifetime care.',
   story_eyebrow: 'Our point of view',
   story_heading: 'Beautifully made. Unmistakably yours.',
-  story_body: 'MANZOOR is a Dhaka luxury house rooted in Gulshan and devoted to permanence: full-grain Italian and Tuscan leather handbags and breathable Jamdani silk and cashmere hijabs crafted for Bangladeshi women. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime care.',
+  story_body: 'MANZOOR is a Dhaka luxury house rooted in Gulshan and devoted to permanence: full-grain Italian and Tuscan leather handbags, breathable Jamdani silk and cashmere hijabs, and delicate everyday gold-vermeil bracelets, leg payels, and hand rings crafted for Bangladeshi women. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime care.',
   story_image: '/images/products/scarf-jamdani-silk.webp',
   story_image_alt: 'Handwoven deep wine and antique-gold Jamdani silk hijab and scarf',
   contact_heading: 'The finest details speak softly.',

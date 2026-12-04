@@ -19,7 +19,7 @@ export function CategoryPage({ categorySlug }: { categorySlug: string }) {
 
   usePageMeta({
     title: isAll
-      ? 'All Creations — Luxury Handbags & Hijab | MANZOOR'
+      ? 'All Creations — Handbags, Hijab & Everyday Jewelry | MANZOOR'
       : activeCategory
         ? `${activeCategory.name} — MANZOOR Gulshan, Dhaka`
         : 'Collection Archive | MANZOOR',
