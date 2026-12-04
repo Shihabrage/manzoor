@@ -99,7 +99,7 @@ export function HomePage() {
             </div>
             <div className="flex items-center gap-2">
               <Sparkles size={15} className="shrink-0 text-[#d0ae68]" />
-              <span>{brand.bangla_tagline || 'ঢাকা, বাংলাদেশ'}</span>
+              <span>{brand.bangla_tagline || 'যত্নে গড়া আভিজাত্য'}</span>
             </div>
           </div>
         </div>

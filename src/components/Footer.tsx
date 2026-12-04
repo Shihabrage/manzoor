@@ -22,7 +22,7 @@ export function Footer() {
             <ManzoorLogo compact />
           </a>
           <p className="mt-4 max-w-xs text-[12px] leading-relaxed text-[#c5c3b6]">
-            {brand.bangla_tagline || 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য'}
+            {brand.bangla_tagline || 'যত্নে গড়া আভিজাত্য'}
           </p>
           <p className="mt-2 text-[11px] text-[#9ea79d]">{brand.studio_address || 'Gulshan, Dhaka 1212, Bangladesh'}</p>
         </div>

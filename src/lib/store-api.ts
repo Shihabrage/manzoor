@@ -249,7 +249,7 @@ export const AVAILABLE_PRODUCT_IMAGES = [
 export const DEFAULT_BRAND_CONTENT: BrandContent = {
   key: 'home',
   announcement: 'Complimentary White-Glove Delivery in Bangladesh · Worldwide Shipping · Lifetime Care',
-  bangla_tagline: 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য',
+  bangla_tagline: 'যত্নে গড়া আভিজাত্য',
   hero_eyebrow: 'The MANZOOR collection · Gulshan, Dhaka',
   hero_title: 'The art of carrying',
   hero_accent: 'beautifully.',
