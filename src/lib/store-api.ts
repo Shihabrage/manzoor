@@ -242,7 +242,7 @@ export const AVAILABLE_PRODUCT_IMAGES = [
   '/images/products/jewelry-kdrama-bracelet.webp',
   '/images/products/jewelry-kdrama-loose-bracelet.webp',
   '/images/products/jewelry-kdrama-rings.webp',
-  '/images/products/jewelry-korean-hairclip.webp',
+  '/images/products/jewelry-kdrama-shark-claw.webp',
   '/images/products/jewelry-kdrama-necklace.webp',
   '/images/products/scarf-jamdani-silk.webp',
   '/images/products/scarf-emerald-shawl.webp',
