@@ -1,10 +1,10 @@
-import { Heart, ShoppingBag } from 'lucide-react';
+import { ArrowUpRight, Heart } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { formatBDT, resolveMediaUrl, type Product } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function ProductCard({ product }: { product: Product }) {
-  const { navigate, addToCart, toggleWishlist, isWishlisted } = useStore();
+  const { navigate, toggleWishlist, isWishlisted } = useStore();
   const detailHref = `/product/${product.category_slug}/${product.slug}`;
   const wishlisted = isWishlisted(product.slug);
   const outOfStock = product.stock <= 0;
@@ -16,7 +16,7 @@ export function ProductCard({ product }: { product: Product }) {
   }
 
   return (
-    <article className="group flex flex-col border border-[#24483d] bg-[#082f26] transition hover:border-[#c7a361]/60">
+    <article className="group flex flex-col border border-[#24483d] bg-[#082f26] transition duration-500 hover:border-[#c7a361]/70">
       <div className="relative aspect-[3/4] overflow-hidden bg-[#0c392f]">
         <a href={detailHref} onClick={openDetail} className="block h-full w-full">
           <img
@@ -32,8 +32,8 @@ export function ProductCard({ product }: { product: Product }) {
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col gap-1.5">
           {outOfStock && (
-            <span className="bg-[#3b1c1c] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[.14em] text-[#f5d0cb]">
-              Sold Out
+            <span className="bg-[#031c17]/85 px-2.5 py-1 text-[9px] font-medium uppercase tracking-[.18em] text-[#e3c88f]">
+              Reserved
             </span>
           )}
         </div>
@@ -45,20 +45,20 @@ export function ProductCard({ product }: { product: Product }) {
           className={`absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full border backdrop-blur-sm transition ${
             wishlisted
               ? 'border-[#d3b46e] bg-[#d3b46e] text-[#031c17]'
-              : 'border-white/30 bg-[#031c17]/65 text-[#f3eddf] hover:border-[#d3b46e] hover:text-[#e3c88f]'
+              : 'border-white/25 bg-[#031c17]/60 text-[#f3eddf] hover:border-[#d3b46e] hover:text-[#e3c88f]'
           }`}
         >
           <Heart size={15} strokeWidth={1.7} fill={wishlisted ? 'currentColor' : 'none'} />
         </button>
       </div>
 
-      <div className="flex flex-1 flex-col justify-between p-4">
+      <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
         <div>
-          <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d0ae68]">
+          <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">
             {product.category_name || product.category_slug}
           </p>
-          <a href={detailHref} onClick={openDetail} className="mt-1 block">
-            <h3 className="serif text-[21px] leading-snug text-[#f3eddf] transition group-hover:text-[#e3c88f]">
+          <a href={detailHref} onClick={openDetail} className="mt-1.5 block">
+            <h3 className="serif text-[22px] leading-snug text-[#f3eddf] transition group-hover:text-[#e3c88f]">
               {product.name}
             </h3>
           </a>
@@ -67,20 +67,17 @@ export function ProductCard({ product }: { product: Product }) {
           )}
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#24483d] pt-3">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[14px] font-semibold text-[#f3eddf]">{formatBDT(product.price)}</span>
-          </div>
+        <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#24483d] pt-3.5">
+          <span className="text-[14px] font-medium tracking-[.02em] text-[#f3eddf]">{formatBDT(product.price)}</span>
 
-          <button
-            type="button"
-            disabled={outOfStock}
-            onClick={() => addToCart(product, 1, false)}
-            className="inline-flex items-center gap-1.5 border border-[#d3b46e]/80 bg-[#d3b46e]/10 px-3 py-1.5 text-[9px] font-semibold uppercase tracking-[.14em] text-[#f1e7d2] transition hover:bg-[#d3b46e] hover:text-[#031c17] disabled:cursor-not-allowed disabled:opacity-40"
+          <a
+            href={detailHref}
+            onClick={openDetail}
+            className="inline-flex items-center gap-1 text-[9px] font-medium uppercase tracking-[.18em] text-[#d0ae68] transition group-hover:text-[#f3eddf]"
           >
-            <ShoppingBag size={13} strokeWidth={1.6} />
-            {outOfStock ? 'Sold Out' : 'Add'}
-          </button>
+            {outOfStock ? 'Inquire' : 'Discover'}
+            <ArrowUpRight size={13} strokeWidth={1.6} className="transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          </a>
         </div>
       </div>
     </article>
