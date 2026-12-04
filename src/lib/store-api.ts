@@ -232,6 +232,7 @@ export type AdminStats = {
 };
 
 export const AVAILABLE_PRODUCT_IMAGES = [
+  '/images/products/bag-emerald-flap-tote.webp',
   '/images/products/hero-emerald-tote.webp',
   '/images/products/bag-cognac-tote.webp',
   '/images/products/bag-ivory-satchel.webp',
@@ -252,8 +253,8 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   hero_title: 'The art of carrying',
   hero_accent: 'beautifully.',
   hero_description: 'A considered collection of women’s handbags, modest hijabs, and everyday jewelry—shaped by quiet confidence, enduring design, and the artistry of Bangladesh.',
-  hero_image: '/images/products/hero-emerald-tote.webp',
-  hero_image_alt: 'Deep emerald structured calfskin leather handbag on travertine stone',
+  hero_image: '/images/products/bag-emerald-flap-tote.webp',
+  hero_image_alt: 'Deep emerald structured calfskin leather handbag with tailored front flip cover on travertine stone',
   collection_eyebrow: 'Curated by category',
   collection_heading: 'Shop the collection',
   collection_description: 'Explore our three signature collections—handcrafted leather handbags, modest hijabs, and everyday bracelets, payels & hand rings backed by complimentary lifetime care.',
