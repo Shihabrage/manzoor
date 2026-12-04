@@ -45,10 +45,6 @@ export type Category = {
   product_count: number;
 };
 
-export type PerspectiveKey = 'front' | 'back' | 'left' | 'right' | 'three_quarter' | 'top' | 'bottom';
-
-export type PerspectiveImages = Partial<Record<PerspectiveKey, string>>;
-
 export type Product = {
   id: number;
   slug: string;
@@ -66,9 +62,6 @@ export type Product = {
   image: string;
   image_alt: string;
   gallery: string[];
-  frames_360?: string[];
-  perspective_images?: PerspectiveImages;
-  model_3d_url?: string | null;
   is_featured: boolean;
   is_published: boolean;
   sort_order: number;

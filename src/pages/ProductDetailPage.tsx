@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
-import { ProductViewer360 } from '@/components/ProductViewer360';
+import { ProductZoomViewer } from '@/components/ProductZoomViewer';
 import { usePageMeta } from '@/lib/seo';
 import {
   formatBDT,
@@ -222,8 +222,8 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
       {/* Main Product Grid */}
       <div className="grid gap-10 lg:grid-cols-[1.02fr_.98fr] lg:gap-14">
-        {/* Interactive 360°, Multi-Angle, 3D & Magnifying Glass Product Gallery */}
-        <ProductViewer360
+        {/* Interactive Zoom Product Gallery */}
+        <ProductZoomViewer
           product={product}
           gallery={gallery}
           activeImage={activeImage || product.image}
