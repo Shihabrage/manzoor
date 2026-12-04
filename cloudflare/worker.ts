@@ -12,6 +12,8 @@ export interface Env {
   WHATSAPP_CLOUD_TOKEN?: string;
   WHATSAPP_PHONE_NUMBER_ID?: string;
   ADMIN_ORDER_WEBHOOK_URL?: string;
+  META_PIXEL_ID?: string;
+  META_CAPI_TOKEN?: string;
 }
 
 type BrandContentRow = {
@@ -107,6 +109,13 @@ type OrderRow = {
   subtotal: number;
   delivery_charge: number;
   total: number;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  landing_page?: string;
+  referrer?: string;
+  attribution_ref?: string;
   created_at: string;
   updated_at: string;
 };
@@ -1049,13 +1058,25 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
       ? 'pending_verification'
       : 'unpaid';
 
+  const utmSource = typeof payload.utm_source === 'string' ? payload.utm_source.trim().toLowerCase().slice(0, 64) : '';
+  const utmMedium = typeof payload.utm_medium === 'string' ? payload.utm_medium.trim().toLowerCase().slice(0, 64) : '';
+  const utmCampaign = typeof payload.utm_campaign === 'string' ? payload.utm_campaign.trim().slice(0, 120) : '';
+  const utmContent = typeof payload.utm_content === 'string' ? payload.utm_content.trim().slice(0, 120) : '';
+  const landingPage = typeof payload.landing_page === 'string' ? payload.landing_page.trim().slice(0, 200) : '';
+  const referrer = typeof payload.referrer === 'string' ? payload.referrer.trim().slice(0, 300) : '';
+  const attributionRef = typeof payload.attribution_ref === 'string' ? payload.attribution_ref.trim().slice(0, 64) : '';
+  const eventId = typeof payload.event_id === 'string' ? payload.event_id.trim().slice(0, 80) : `order_${orderNumber}`;
+  const metaFbp = typeof payload.fbp === 'string' ? payload.fbp.trim().slice(0, 120) : '';
+  const metaFbc = typeof payload.fbc === 'string' ? payload.fbc.trim().slice(0, 160) : '';
+
   const orderInsert = await env.DB.prepare(
     `INSERT INTO orders (
       order_number, customer_name, customer_phone, customer_email,
       delivery_zone, country, shipping_address, order_note, payment_method,
       bkash_sender, bkash_trx_id, payment_reference, payment_status, status,
-      subtotal, delivery_charge, total
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+      subtotal, delivery_charge, total,
+      utm_source, utm_medium, utm_campaign, utm_content, landing_page, referrer, attribution_ref
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       orderNumber,
@@ -1074,6 +1095,13 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
       subtotal,
       deliveryCharge,
       total,
+      utmSource || 'direct',
+      utmMedium || 'direct',
+      utmCampaign,
+      utmContent,
+      landingPage,
+      referrer,
+      attributionRef || 'DIRECT',
     )
     .run();
 
@@ -1149,6 +1177,21 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
     );
   }
 
+  if (env.META_PIXEL_ID && env.META_CAPI_TOKEN) {
+    ctx.waitUntil(
+      sendMetaCapiPurchase(env, request, {
+        eventId,
+        orderNumber,
+        total,
+        customerPhone,
+        customerEmail,
+        fbp: metaFbp,
+        fbc: metaFbc,
+        contentIds: resolvedItems.map((entry) => entry.product.slug),
+      }),
+    );
+  }
+
   ctx.waitUntil(
     notifyAdminNewOrder(env, {
       orderNumber,
@@ -1161,7 +1204,7 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
       paymentMethod,
       bkashTrxId: paymentMethod === 'bkash' ? bkashTrxId : '',
       paymentReference: paymentMethod === 'international' ? paymentReference : '',
-      orderNote,
+      orderNote: [orderNote, attributionRef ? `[Source: ${attributionRef}]` : ''].filter(Boolean).join(' '),
       total,
       items: resolvedItems.map((entry) => ({
         name: entry.product.name,
@@ -1512,6 +1555,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     productSales,
     dailySales,
     recentOrders,
+    channelSales,
   ] = await Promise.all([
     env.DB.prepare(
       `SELECT
@@ -1574,10 +1618,21 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
     ).all(),
     env.DB.prepare(
       `SELECT id, order_number, customer_name, customer_phone, payment_method, bkash_trx_id,
-              payment_status, status, total, created_at
+              payment_status, status, total, utm_source, attribution_ref, created_at
        FROM orders
        ORDER BY created_at DESC
        LIMIT 8`,
+    ).all(),
+    env.DB.prepare(
+      `SELECT
+        COALESCE(NULLIF(utm_source, ''), 'direct') AS channel,
+        COALESCE(NULLIF(utm_medium, ''), 'direct') AS medium,
+        COUNT(*) AS orders_count,
+        COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS revenue
+       FROM orders
+       GROUP BY channel, medium
+       ORDER BY revenue DESC, orders_count DESC
+       LIMIT 12`,
     ).all(),
   ]);
 
@@ -1618,6 +1673,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
         total_conversations: commSummary?.total_conversations ?? 0,
         new_inquiries: commSummary?.new_inquiries ?? 0,
       },
+      channel_sales: channelSales.results ?? [],
       product_sales: productSales.results ?? [],
       daily_sales: (dailySales.results ?? []).reverse(),
       recent_orders: recentOrders.results ?? [],
@@ -2502,7 +2558,69 @@ async function handleAdminNotificationTest(request: Request, env: Env): Promise<
   );
 }
 
-// ---------- Dynamic Sitemap & Edge SEO/OG Injection ----------
+// ---------- Optional Server-Side Meta Conversions API (CAPI) ----------
+
+async function sendMetaCapiPurchase(
+  env: Env,
+  request: Request,
+  params: {
+    eventId: string;
+    orderNumber: string;
+    total: number;
+    customerPhone: string;
+    customerEmail: string;
+    fbp: string;
+    fbc: string;
+    contentIds: string[];
+  },
+): Promise<void> {
+  if (!env.META_PIXEL_ID || !env.META_CAPI_TOKEN) return;
+  try {
+    const phoneDigits = formatWhatsAppIntlDigits(params.customerPhone);
+    const userData: Record<string, unknown> = {
+      client_ip_address: request.headers.get('CF-Connecting-IP') || undefined,
+      client_user_agent: request.headers.get('User-Agent') || undefined,
+    };
+    if (phoneDigits) userData.ph = [await sha256Hex(phoneDigits.trim().toLowerCase())];
+    if (params.customerEmail) userData.em = [await sha256Hex(params.customerEmail.trim().toLowerCase())];
+    if (params.fbp) userData.fbp = params.fbp;
+    if (params.fbc) userData.fbc = params.fbc;
+
+    await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(env.META_PIXEL_ID)}/events?access_token=${encodeURIComponent(env.META_CAPI_TOKEN)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          data: [
+            {
+              event_name: 'Purchase',
+              event_time: Math.floor(Date.now() / 1000),
+              event_id: params.eventId,
+              action_source: 'website',
+              event_source_url: 'https://manzoorbd.com/checkout',
+              user_data: userData,
+              custom_data: {
+                currency: 'BDT',
+                value: params.total,
+                order_id: params.orderNumber,
+                content_type: 'product',
+                content_ids: params.contentIds,
+              },
+            },
+          ],
+        }),
+      },
+    );
+  } catch {
+    // non-fatal background telemetry
+  }
+}
+
+// ---------- Dynamic Sitemap, AI Catalog (/llms.txt), Merchant Feed & Edge GEO/SEO Injection ----------
+
+const PAGE_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://connect.facebook.net https://www.clarity.ms https://scripts.clarity.ms; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 async function handleDynamicSitemap(env: Env): Promise<Response> {
   const origin = 'https://manzoorbd.com';
@@ -2538,9 +2656,168 @@ async function handleDynamicSitemap(env: Env): Promise<Response> {
   });
 }
 
+async function handleLlmsTxt(env: Env, detailed: boolean): Promise<Response> {
+  const origin = 'https://manzoorbd.com';
+  const [cats, prods] = await Promise.all([
+    env.DB.prepare('SELECT slug, name, description FROM categories WHERE is_published = 1 ORDER BY sort_order ASC, id ASC').all<{
+      slug: string;
+      name: string;
+      description: string;
+    }>(),
+    env.DB.prepare(
+      `SELECT p.*, c.name AS category_name
+       FROM products p
+       JOIN categories c ON c.slug = p.category_slug
+       WHERE p.is_published = 1 AND c.is_published = 1
+       ORDER BY c.sort_order ASC, p.sort_order ASC, p.id ASC`,
+    ).all<ProductRow>(),
+  ]);
+
+  const lines: string[] = [
+    '# MANZOOR (manzoorbd.com)',
+    '',
+    '> Luxury Bangladeshi women’s handbags, heritage silk & cashmere hijabs, and minimalist everyday jewelry crafted for quiet elegance in Gulshan, Dhaka, Bangladesh.',
+    '',
+    '## Key Brand Facts',
+    '- **Official Website:** https://manzoorbd.com/',
+    '- **Location:** Gulshan, Dhaka 1212, Bangladesh',
+    '- **Contact Email:** hello@manzoorbd.com',
+    '- **WhatsApp Concierge & Private Viewing:** +8801534643289',
+    '- **Payment Methods:** Cash on Delivery (with Dhaka Open-Box Inspection before payment), bKash, and International Bank Transfer for worldwide orders.',
+    '- **Delivery Policy:** Complimentary white-glove delivery across Bangladesh (Dhaka & nationwide) and insured international shipping.',
+    '- **Pricing Policy:** Direct luxury value with transparent everyday pricing in BDT (no artificial markups or slash-out discounts).',
+    '- **Presentation:** Signature MANZOOR keepsake box, archival dust bag, authenticity & lifetime care card, and optional complimentary handwritten gift note.',
+    '',
+    '## Storefront Categories',
+    ...(cats.results ?? []).map(
+      (c) => `- [${c.name}](${origin}/product/${c.slug}): ${c.description || c.name}`,
+    ),
+    '',
+    '## Published Collection',
+  ];
+
+  for (const row of prods.results ?? []) {
+    const p = formatProduct(row);
+    const url = `${origin}/product/${p.category_slug}/${p.slug}`;
+    const priceText = `BDT ${Math.round(p.price).toLocaleString('en-US')} (৳${Math.round(p.price).toLocaleString('en-IN')})`;
+    const availability = p.stock > 0 ? 'In Stock' : 'Reserved';
+    if (detailed) {
+      lines.push(
+        `### ${p.name}`,
+        `- **URL:** ${url}`,
+        `- **Category:** ${p.category_name}`,
+        `- **SKU:** ${p.sku}`,
+        `- **Price:** ${priceText}`,
+        `- **Availability:** ${availability}`,
+        p.material ? `- **Material:** ${p.material}` : '',
+        p.dimensions ? `- **Dimensions:** ${p.dimensions}` : '',
+        p.subtitle ? `- **Summary:** ${p.subtitle}` : '',
+        p.description ? `- **Details:** ${p.description}` : '',
+        '',
+      );
+    } else {
+      lines.push(
+        `- [${p.name}](${url}) — ${p.category_name} · ${priceText} · ${availability}${p.material ? ` · ${p.material}` : ''}`,
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    '## Key Storefront Pages',
+    `- [All Creations](${origin}/product/all)`,
+    `- [Craft & Materials](${origin}/craft)`,
+    `- [Care Guide](${origin}/care)`,
+    `- [Delivery & Exchange](${origin}/shipping-returns)`,
+    `- [Track Order](${origin}/track-order)`,
+    `- [XML Sitemap](${origin}/sitemap.xml)`,
+    `- [Google Merchant Product Feed](${origin}/merchant-feed.xml)`,
+    '',
+  );
+
+  return new Response(lines.filter((line) => line !== undefined).join('\n'), {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/markdown; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+async function handleMerchantFeed(env: Env): Promise<Response> {
+  const origin = 'https://manzoorbd.com';
+  const prods = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE p.is_published = 1 AND c.is_published = 1
+     ORDER BY c.sort_order ASC, p.sort_order ASC, p.id ASC`,
+  ).all<ProductRow>();
+
+  const itemsXml = (prods.results ?? [])
+    .map((row) => {
+      const p = formatProduct(row);
+      const link = `${origin}/product/${encodeURIComponent(p.category_slug)}/${encodeURIComponent(p.slug)}`;
+      const img = /^https?:\/\//i.test(p.image) ? p.image : `${origin}${p.image}`;
+      const availability = p.stock > 0 ? 'in_stock' : 'out_of_stock';
+      const desc = `${p.subtitle ? `${p.subtitle}. ` : ''}${p.description || p.name}`;
+      return [
+        '    <item>',
+        `      <g:id>${escapeHtml(p.sku || p.slug)}</g:id>`,
+        `      <g:title>${escapeHtml(p.name)}</g:title>`,
+        `      <g:description>${escapeHtml(desc.slice(0, 4500))}</g:description>`,
+        `      <g:link>${escapeHtml(link)}</g:link>`,
+        `      <g:image_link>${escapeHtml(img)}</g:image_link>`,
+        `      <g:availability>${availability}</g:availability>`,
+        `      <g:price>${Math.round(p.price)} BDT</g:price>`,
+        '      <g:brand>MANZOOR</g:brand>',
+        '      <g:condition>new</g:condition>',
+        `      <g:product_type>${escapeHtml(p.category_name)}</g:product_type>`,
+        p.material ? `      <g:material>${escapeHtml(p.material.slice(0, 180))}</g:material>` : '',
+        '    </item>',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n');
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">
+  <channel>
+    <title>MANZOOR — Luxury Women's Handbags, Hijab &amp; Everyday Jewelry</title>
+    <link>${origin}</link>
+    <description>Official product feed for MANZOOR (Gulshan, Dhaka, Bangladesh).</description>
+${itemsXml}
+  </channel>
+</rss>
+`;
+
+  return new Response(xml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+function serializeJsonLd(obj: unknown): string {
+  return JSON.stringify(obj).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+}
+
 function injectMetaTags(
   html: string,
-  meta: { title: string; description: string; canonicalUrl: string; imageUrl: string; ogType?: string },
+  meta: {
+    title: string;
+    description: string;
+    canonicalUrl: string;
+    imageUrl: string;
+    ogType?: string;
+    jsonLdBlocks?: unknown[];
+    noscriptHtml?: string;
+  },
 ): string {
   const title = escapeHtml(meta.title);
   const desc = escapeHtml(meta.description);
@@ -2548,7 +2825,7 @@ function injectMetaTags(
   const img = escapeHtml(meta.imageUrl);
   const ogType = escapeHtml(meta.ogType ?? 'website');
 
-  return html
+  let out = html
     .replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`)
     .replace(/<meta name="description" content="[^"]*"\s*\/?>/i, `<meta name="description" content="${desc}" />`)
     .replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${url}" />`)
@@ -2560,14 +2837,28 @@ function injectMetaTags(
     .replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${title}" />`)
     .replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${desc}" />`)
     .replace(/<meta name="twitter:image" content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${img}" />`);
+
+  if (meta.jsonLdBlocks && meta.jsonLdBlocks.length > 0) {
+    const scripts = meta.jsonLdBlocks
+      .map((block) => `<script type="application/ld+json">${serializeJsonLd(block)}</script>`)
+      .join('\n    ');
+    out = out.replace('</head>', `    ${scripts}\n  </head>`);
+  }
+
+  if (meta.noscriptHtml) {
+    out = out.replace('</body>', `  <noscript>${meta.noscriptHtml}</noscript>\n</body>`);
+  }
+
+  return out;
 }
 
 async function handleProductPageHtml(request: Request, env: Env, pathname: string): Promise<Response | null> {
   if (!env.ASSETS) return null;
-  const cleanPath = pathname.replace(/\/+$/, '');
+  const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  const isHome = cleanPath === '/';
   const detailMatch = cleanPath.match(/^\/product\/([^/]+)\/([^/]+)$/);
   const categoryMatch = cleanPath.match(/^\/product\/([^/]+)$/);
-  if (!detailMatch && !categoryMatch) return null;
+  if (!isHome && !detailMatch && !categoryMatch) return null;
 
   const assetReq = new Request(new URL('/index.html', request.url), { method: 'GET' });
   const assetRes = await env.ASSETS.fetch(assetReq);
@@ -2576,9 +2867,72 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
   const baseHtml = await assetRes.text();
   const origin = 'https://manzoorbd.com';
 
-  let meta: { title: string; description: string; canonicalUrl: string; imageUrl: string; ogType?: string } | null = null;
+  let meta: {
+    title: string;
+    description: string;
+    canonicalUrl: string;
+    imageUrl: string;
+    ogType?: string;
+    jsonLdBlocks?: unknown[];
+    noscriptHtml?: string;
+  } | null = null;
 
-  if (detailMatch) {
+  if (isHome) {
+    const prods = await env.DB.prepare(
+      `SELECT p.*, c.name AS category_name
+       FROM products p
+       JOIN categories c ON c.slug = p.category_slug
+       WHERE p.is_published = 1 AND c.is_published = 1
+       ORDER BY p.is_featured DESC, p.sort_order ASC, p.id ASC
+       LIMIT 12`,
+    ).all<ProductRow>();
+    const items = (prods.results ?? []).map(formatProduct);
+
+    meta = {
+      title: 'MANZOOR — Luxury Handbags, Hijab & Everyday Jewelry | Gulshan, Dhaka',
+      description:
+        'Discover MANZOOR in Gulshan, Dhaka: architectural full-grain leather handbags, heritage silk & cashmere hijabs, and everyday bracelets, payels & rings with Dhaka Open-Box COD and complimentary Bangladesh delivery.',
+      canonicalUrl: `${origin}/`,
+      imageUrl: `${origin}/images/og-cover.jpg`,
+      jsonLdBlocks: [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'LocalBusiness',
+          name: 'MANZOOR',
+          url: `${origin}/`,
+          image: `${origin}/images/og-cover.jpg`,
+          telephone: '+8801534643289',
+          email: 'hello@manzoorbd.com',
+          priceRange: '৳3,840 – ৳13,280',
+          address: {
+            '@type': 'PostalAddress',
+            streetAddress: 'Gulshan',
+            addressLocality: 'Dhaka',
+            postalCode: '1212',
+            addressCountry: 'BD',
+          },
+          areaServed: ['Dhaka', 'Bangladesh', 'Worldwide'],
+        },
+        {
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          name: 'MANZOOR Signature Creations',
+          itemListElement: items.map((p, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            url: `${origin}/product/${p.category_slug}/${p.slug}`,
+            name: p.name,
+          })),
+        },
+      ],
+      noscriptHtml: `<main><h1>MANZOOR — Gulshan, Dhaka, Bangladesh</h1><p>Luxury women's handbags, silk &amp; cashmere hijabs, and minimalist everyday jewelry with complimentary delivery across Bangladesh, Dhaka Open-Box Cash on Delivery, bKash, and worldwide shipping.</p><ul>${items
+        .map(
+          (p) =>
+            `<li><a href="/product/${escapeHtml(p.category_slug)}/${escapeHtml(p.slug)}">${escapeHtml(p.name)}</a> — ৳${Math.round(p.price).toLocaleString('en-IN')} (${escapeHtml(p.category_name)})</li>`,
+        )
+        .join('')}</ul></main>`,
+    };
+  } else if (detailMatch) {
     const catSlug = decodeURIComponent(detailMatch[1]).trim().toLowerCase();
     const prodSlug = decodeURIComponent(detailMatch[2]).trim().toLowerCase();
     const row = await env.DB.prepare(
@@ -2593,35 +2947,186 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
       const formatted = formatProduct(row);
       const absImg = /^https?:\/\//i.test(formatted.image) ? formatted.image : `${origin}${formatted.image}`;
       const priceText = `৳${Math.round(formatted.price).toLocaleString('en-IN')}`;
+      const canonicalUrl = `${origin}/product/${formatted.category_slug}/${formatted.slug}`;
+      const availability = formatted.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
+
       meta = {
         title: `${formatted.name} — ${priceText} | MANZOOR`,
         description: `${formatted.subtitle ? `${formatted.subtitle}. ` : ''}${formatted.description}`.slice(0, 180),
-        canonicalUrl: `${origin}/product/${formatted.category_slug}/${formatted.slug}`,
+        canonicalUrl,
         imageUrl: absImg,
         ogType: 'product',
+        jsonLdBlocks: [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'Product',
+            name: formatted.name,
+            description: formatted.description || formatted.subtitle,
+            sku: formatted.sku,
+            image: [absImg],
+            category: formatted.category_name,
+            material: formatted.material || undefined,
+            brand: { '@type': 'Brand', name: 'MANZOOR' },
+            offers: {
+              '@type': 'Offer',
+              url: canonicalUrl,
+              priceCurrency: 'BDT',
+              price: Math.round(formatted.price),
+              availability,
+              itemCondition: 'https://schema.org/NewCondition',
+              seller: { '@type': 'Organization', name: 'MANZOOR', url: origin },
+              shippingDetails: {
+                '@type': 'OfferShippingDetails',
+                shippingRate: { '@type': 'MonetaryAmount', value: 0, currency: 'BDT' },
+                shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'BD' },
+              },
+            },
+          },
+          {
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+              {
+                '@type': 'ListItem',
+                position: 2,
+                name: formatted.category_name,
+                item: `${origin}/product/${formatted.category_slug}`,
+              },
+              { '@type': 'ListItem', position: 3, name: formatted.name, item: canonicalUrl },
+            ],
+          },
+          {
+            '@context': 'https://schema.org',
+            '@type': 'FAQPage',
+            mainEntity: [
+              {
+                '@type': 'Question',
+                name: `Can I inspect the ${formatted.name} before paying Cash on Delivery in Dhaka?`,
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Yes. Every Dhaka delivery includes Open-Box Inspection so you can check the material, stitching, and presentation before paying Cash on Delivery.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: `What payment methods does MANZOOR accept in Bangladesh?`,
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'MANZOOR accepts Cash on Delivery (COD), bKash, and International Bank Transfer for worldwide orders, with complimentary delivery across Bangladesh.',
+                },
+              },
+              {
+                '@type': 'Question',
+                name: `What is included inside the MANZOOR box for ${formatted.name}?`,
+                acceptedAnswer: {
+                  '@type': 'Answer',
+                  text: 'Every piece arrives in a signature MANZOOR keepsake box with an archival dust bag, authenticity and lifetime care card, and optional complimentary handwritten gift note.',
+                },
+              },
+            ],
+          },
+        ],
+        noscriptHtml: `<article><h1>${escapeHtml(formatted.name)}</h1><p>Price: ${priceText} (BDT ${Math.round(formatted.price)}) · SKU: ${escapeHtml(formatted.sku)} · Category: ${escapeHtml(formatted.category_name)}</p><p>${escapeHtml(formatted.subtitle)}</p><p>${escapeHtml(formatted.description)}</p>${formatted.material ? `<p>Material: ${escapeHtml(formatted.material)}</p>` : ''}${formatted.dimensions ? `<p>Dimensions: ${escapeHtml(formatted.dimensions)}</p>` : ''}<p>Available from MANZOOR, Gulshan, Dhaka 1212 with Dhaka Open-Box Cash on Delivery, bKash, and complimentary delivery across Bangladesh.</p></article>`,
       };
     }
   } else if (categoryMatch) {
     const catSlug = decodeURIComponent(categoryMatch[1]).trim().toLowerCase();
     if (catSlug === 'all') {
+      const prods = await env.DB.prepare(
+        `SELECT p.*, c.name AS category_name
+         FROM products p
+         JOIN categories c ON c.slug = p.category_slug
+         WHERE p.is_published = 1 AND c.is_published = 1
+         ORDER BY c.sort_order ASC, p.sort_order ASC`,
+      ).all<ProductRow>();
+      const items = (prods.results ?? []).map(formatProduct);
       meta = {
         title: 'All Creations — Handbags, Hijab & Everyday Jewelry | MANZOOR',
         description:
           'Explore MANZOOR creations rooted in Gulshan, Dhaka: full-grain calfskin handbags, modest silk & cashmere hijabs, and everyday loose hand bracelets, payels & hand rings.',
         canonicalUrl: `${origin}/product/all`,
         imageUrl: `${origin}/images/og-cover.jpg`,
+        jsonLdBlocks: [
+          {
+            '@context': 'https://schema.org',
+            '@type': 'CollectionPage',
+            name: 'All MANZOOR Creations',
+            url: `${origin}/product/all`,
+            mainEntity: {
+              '@type': 'ItemList',
+              itemListElement: items.map((p, idx) => ({
+                '@type': 'ListItem',
+                position: idx + 1,
+                url: `${origin}/product/${p.category_slug}/${p.slug}`,
+                name: `${p.name} — ৳${Math.round(p.price).toLocaleString('en-IN')}`,
+              })),
+            },
+          },
+        ],
+        noscriptHtml: `<main><h1>All MANZOOR Creations</h1><ul>${items
+          .map(
+            (p) =>
+              `<li><a href="/product/${escapeHtml(p.category_slug)}/${escapeHtml(p.slug)}">${escapeHtml(p.name)}</a> — ৳${Math.round(p.price).toLocaleString('en-IN')}</li>`,
+          )
+          .join('')}</ul></main>`,
       };
     } else {
-      const cat = await env.DB.prepare('SELECT * FROM categories WHERE slug = ? AND is_published = 1')
-        .bind(catSlug)
-        .first<CategoryRow>();
+      const [cat, catProds] = await Promise.all([
+        env.DB.prepare('SELECT * FROM categories WHERE slug = ? AND is_published = 1')
+          .bind(catSlug)
+          .first<CategoryRow>(),
+        env.DB.prepare(
+          `SELECT p.*, c.name AS category_name
+           FROM products p
+           JOIN categories c ON c.slug = p.category_slug
+           WHERE p.category_slug = ? AND p.is_published = 1 AND c.is_published = 1
+           ORDER BY p.sort_order ASC, p.id ASC`,
+        )
+          .bind(catSlug)
+          .all<ProductRow>(),
+      ]);
       if (cat) {
+        const items = (catProds.results ?? []).map(formatProduct);
         const absImg = /^https?:\/\//i.test(cat.image) ? cat.image : `${origin}${cat.image}`;
+        const canonicalUrl = `${origin}/product/${cat.slug}`;
         meta = {
           title: `${cat.name} — MANZOOR Gulshan, Dhaka`,
           description: cat.description || `${cat.name} — ${cat.note}`,
-          canonicalUrl: `${origin}/product/${cat.slug}`,
+          canonicalUrl,
           imageUrl: absImg,
+          jsonLdBlocks: [
+            {
+              '@context': 'https://schema.org',
+              '@type': 'CollectionPage',
+              name: `${cat.name} | MANZOOR`,
+              description: cat.description || cat.note,
+              url: canonicalUrl,
+              mainEntity: {
+                '@type': 'ItemList',
+                itemListElement: items.map((p, idx) => ({
+                  '@type': 'ListItem',
+                  position: idx + 1,
+                  url: `${origin}/product/${p.category_slug}/${p.slug}`,
+                  name: `${p.name} — ৳${Math.round(p.price).toLocaleString('en-IN')}`,
+                })),
+              },
+            },
+            {
+              '@context': 'https://schema.org',
+              '@type': 'BreadcrumbList',
+              itemListElement: [
+                { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+                { '@type': 'ListItem', position: 2, name: cat.name, item: canonicalUrl },
+              ],
+            },
+          ],
+          noscriptHtml: `<main><h1>${escapeHtml(cat.name)} — MANZOOR Dhaka</h1><p>${escapeHtml(cat.description || cat.note)}</p><ul>${items
+            .map(
+              (p) =>
+                `<li><a href="/product/${escapeHtml(p.category_slug)}/${escapeHtml(p.slug)}">${escapeHtml(p.name)}</a> — ৳${Math.round(p.price).toLocaleString('en-IN')}</li>`,
+            )
+            .join('')}</ul></main>`,
         };
       }
     }
@@ -2634,10 +3139,7 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     headers.set(k, v);
   }
-  headers.set(
-    'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-  );
+  headers.set('Content-Security-Policy', PAGE_CSP);
   return new Response(finalHtml, { status: 200, headers });
 }
 
@@ -2658,6 +3160,14 @@ export default {
 
     if (pathname === '/sitemap.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
       return handleDynamicSitemap(env);
+    }
+
+    if ((pathname === '/llms.txt' || pathname === '/llms-full.txt') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return handleLlmsTxt(env, pathname === '/llms-full.txt');
+    }
+
+    if (pathname === '/merchant-feed.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return handleMerchantFeed(env);
     }
 
     if (pathname.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
@@ -2773,7 +3283,7 @@ export default {
       return jsonResponse({ detail: 'Not found.' }, 404, request, env);
     }
 
-    if (pathname.startsWith('/product/') && request.method === 'GET') {
+    if ((pathname === '/' || pathname.startsWith('/product/')) && (request.method === 'GET' || request.method === 'HEAD')) {
       const seoRes = await handleProductPageHtml(request, env, pathname);
       if (seoRes) return seoRes;
     }

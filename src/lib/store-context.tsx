@@ -204,6 +204,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } else {
         showToast(`Added "${product.name}" to your bag`);
       }
+      void import('@/lib/analytics').then(({ trackAddToCart }) => trackAddToCart(product, Math.max(1, quantity)));
     },
     [showToast],
   );

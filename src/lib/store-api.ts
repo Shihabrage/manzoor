@@ -93,6 +93,16 @@ export type CreateOrderPayload = {
   bkash_trx_id?: string;
   payment_reference?: string;
   items: OrderItemInput[];
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  landing_page?: string;
+  referrer?: string;
+  attribution_ref?: string;
+  event_id?: string;
+  fbp?: string;
+  fbc?: string;
 };
 
 export type OrderItem = {
@@ -126,6 +136,13 @@ export type OrderRecord = {
   subtotal: number;
   delivery_charge: number;
   total: number;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+  utm_content?: string;
+  landing_page?: string;
+  referrer?: string;
+  attribution_ref?: string;
   created_at?: string;
   items: OrderItem[];
 };
@@ -203,6 +220,12 @@ export type AdminStats = {
     total_conversations: number;
     new_inquiries: number;
   };
+  channel_sales?: Array<{
+    channel: string;
+    medium: string;
+    orders_count: number;
+    revenue: number;
+  }>;
   product_sales: Array<{
     product_slug: string;
     product_name: string;
@@ -227,6 +250,8 @@ export type AdminStats = {
     payment_status: string;
     status: string;
     total: number;
+    utm_source?: string;
+    attribution_ref?: string;
     created_at: string;
   }>;
 };
@@ -314,11 +339,22 @@ export function formatDisplayPrice(bdtAmount: number, currency: CurrencyCode = '
   return formatBDT(bdtAmount);
 }
 
-export function formatWhatsAppUrl(rawPhone: string, text?: string): string {
+export function formatWhatsAppUrl(rawPhone: string, text?: string, includeAttributionRef = true): string {
   const digits = (rawPhone || '').replace(/\D/g, '');
   if (!digits) return '';
   const intl = digits.startsWith('880') ? digits : digits.startsWith('0') ? `88${digits}` : digits;
-  const query = text ? `?text=${encodeURIComponent(text)}` : '';
+  let finalMessage = (text || '').trim();
+  if (finalMessage && includeAttributionRef && !/\[Ref:/i.test(finalMessage) && typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem('manzoor_attribution_v1');
+      const parsed = raw ? (JSON.parse(raw) as { attribution_ref?: string }) : null;
+      const refCode = parsed?.attribution_ref?.trim() || 'DIRECT';
+      finalMessage = `${finalMessage} [Ref: ${refCode}]`;
+    } catch {
+      // ignore storage access issues
+    }
+  }
+  const query = finalMessage ? `?text=${encodeURIComponent(finalMessage)}` : '';
   return `https://wa.me/${intl}${query}`;
 }
 

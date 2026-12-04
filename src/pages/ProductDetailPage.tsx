@@ -66,6 +66,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
         setData({ ...res, related_products: isolatedRelated });
         setActiveImage(res.product.image);
+        void import('@/lib/analytics').then(({ trackViewItem }) => trackViewItem(res.product));
       })
       .catch((err) => {
         if (!active) return;

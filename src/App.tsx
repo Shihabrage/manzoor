@@ -1,7 +1,10 @@
+import { useEffect } from 'react';
 import { Drawers } from '@/components/Drawers';
 import { Footer } from '@/components/Footer';
 import { LiveChatWidget } from '@/components/LiveChatWidget';
 import { Navbar } from '@/components/Navbar';
+import { initAnalytics, trackPageView } from '@/lib/analytics';
+import { captureAttribution } from '@/lib/attribution';
 import { StoreProvider, useStore } from '@/lib/store-context';
 import { AdminPage } from '@/pages/AdminPage';
 import { CategoryPage } from '@/pages/CategoryPage';
@@ -14,6 +17,16 @@ import { TrackOrderPage } from '@/pages/TrackOrderPage';
 function AppRoutes() {
   const { pathname } = useStore();
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
+
+  useEffect(() => {
+    captureAttribution();
+    initAnalytics();
+  }, []);
+
+  useEffect(() => {
+    captureAttribution();
+    trackPageView(cleanPath);
+  }, [cleanPath]);
 
   if (cleanPath === '/admin') {
     return <AdminPage />;

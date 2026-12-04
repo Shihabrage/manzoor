@@ -680,6 +680,40 @@ export function AdminPage() {
               )}
             </div>
 
+            {/* Multi-Channel Attribution Breakdown */}
+            <div className="border border-[#24483d] bg-[#072a22] p-6">
+              <h2 className="serif text-2xl">Sales by Traffic Channel &amp; Attribution</h2>
+              <p className="mt-1 text-xs text-[#9ea79d]">
+                Tracks UTM links, Facebook/Instagram/TikTok/Google clicks, and AI Search referrals (ChatGPT, Perplexity, Gemini).
+              </p>
+              {!stats.channel_sales || stats.channel_sales.length === 0 ? (
+                <p className="mt-3 text-xs text-[#9ea79d]">Channel attribution data will appear automatically as orders arrive.</p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#24483d] text-[10px] uppercase tracking-[.14em] text-[#d0ae68]">
+                      <tr>
+                        <th className="py-2 pr-4">Channel</th>
+                        <th className="py-2 pr-4">Medium</th>
+                        <th className="py-2 pr-4">Orders</th>
+                        <th className="py-2">Revenue</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1a3a30]">
+                      {stats.channel_sales.map((ch) => (
+                        <tr key={`${ch.channel}-${ch.medium}`}>
+                          <td className="py-2.5 pr-4 font-semibold uppercase text-[#f3eddf]">{ch.channel}</td>
+                          <td className="py-2.5 pr-4 text-[#9ea79d]">{ch.medium}</td>
+                          <td className="py-2.5 pr-4 font-semibold text-[#e3c88f]">{ch.orders_count}</td>
+                          <td className="py-2.5 font-semibold">{formatBDT(ch.revenue)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
             {/* Per-Product Sales & Stock Table */}
             <div className="border border-[#24483d] bg-[#072a22] p-6">
               <h2 className="serif text-2xl">Product-Wise Sales & Stock Statistics</h2>
@@ -726,7 +760,14 @@ export function AdminPage() {
                 <div key={order.id} className="border border-[#24483d] bg-[#072a22] p-5">
                   <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#1d3f35] pb-4">
                     <div>
-                      <p className="mono text-xs font-semibold text-[#e3c88f]">{order.order_number}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="mono text-xs font-semibold text-[#e3c88f]">{order.order_number}</p>
+                        {(order.attribution_ref || order.utm_source) && (
+                          <span className="border border-[#315348] bg-[#041d17] px-2 py-0.5 font-mono text-[10px] uppercase text-[#c7d3c6]">
+                            Source: {order.attribution_ref || order.utm_source}
+                          </span>
+                        )}
+                      </div>
                       <p className="mt-1 text-sm font-semibold">
                         {order.customer_name} · {order.customer_phone}
                       </p>

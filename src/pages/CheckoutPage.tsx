@@ -1,5 +1,7 @@
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Copy, CreditCard, Gift, Globe, Mail, Send, ShieldCheck, Truck } from 'lucide-react';
-import { useState, type FormEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { trackBeginCheckout, trackPurchase } from '@/lib/analytics';
+import { generateEventId, getAttributionPayload, getMetaCookies } from '@/lib/attribution';
 import { usePageMeta } from '@/lib/seo';
 import {
   createOrder,
@@ -38,9 +40,42 @@ export function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+  const trackedCheckoutRef = useRef(false);
 
   const bkashNumber = brand.bkash_number || '01762049799';
   const grandTotal = cartSubtotal;
+
+  useEffect(() => {
+    if (trackedCheckoutRef.current || cart.length === 0) return;
+    trackedCheckoutRef.current = true;
+    trackBeginCheckout(
+      cart.map((item) => ({
+        product: {
+          id: 0,
+          slug: item.slug,
+          sku: item.slug,
+          category_slug: item.category_slug,
+          category_name: item.category_slug,
+          name: item.name,
+          subtitle: '',
+          description: '',
+          material: '',
+          dimensions: '',
+          price: item.price,
+          compare_at_price: null,
+          stock: item.stock,
+          image: item.image,
+          image_alt: item.image_alt,
+          gallery: [item.image],
+          is_featured: false,
+          is_published: true,
+          sort_order: 0,
+        },
+        quantity: item.quantity,
+      })),
+      grandTotal,
+    );
+  }, [cart, grandTotal]);
 
   function handleZoneChange(nextZone: 'inside_dhaka' | 'outside_dhaka' | 'international') {
     setDeliveryZone(nextZone);
@@ -132,6 +167,10 @@ export function CheckoutPage() {
         .filter(Boolean)
         .join(' | ');
 
+      const attribution = getAttributionPayload();
+      const metaCookies = getMetaCookies();
+      const eventId = generateEventId('purchase');
+
       const order = await createOrder({
         customer_name: customerName,
         customer_phone: customerPhone,
@@ -145,7 +184,11 @@ export function CheckoutPage() {
         bkash_trx_id: paymentMethod === 'bkash' ? bkashTrxId : undefined,
         payment_reference: paymentMethod === 'international' ? paymentReference || undefined : undefined,
         items: cart.map((item) => ({ slug: item.slug, quantity: item.quantity })),
+        ...attribution,
+        ...metaCookies,
+        event_id: eventId,
       });
+      trackPurchase(order, eventId);
       setConfirmedOrder(order);
       clearCart();
       void refreshCatalog();
