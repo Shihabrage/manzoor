@@ -1,29 +1,25 @@
 import {
   ArrowLeft,
   ArrowUpRight,
-  Box,
   Check,
   ChevronRight,
   Gift,
   Heart,
   Minus,
   Plus,
-  Rotate3d,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
   Truck,
-  ZoomIn,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
-import { ProductInspectorModal, type InspectMode } from '@/components/ProductInspectorModal';
+import { ProductViewer360 } from '@/components/ProductViewer360';
 import { usePageMeta } from '@/lib/seo';
 import {
   formatBDT,
   formatWhatsAppUrl,
   getProductDetail,
-  resolveMediaUrl,
   type Product,
   type ProductDetailResponse,
 } from '@/lib/store-api';
@@ -35,7 +31,6 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeImage, setActiveImage] = useState('');
-  const [inspectMode, setInspectMode] = useState<InspectMode | null>(null);
   const [qty, setQty] = useState(1);
 
   const requestedCategory = categorySlug.trim().toLowerCase();
@@ -46,7 +41,6 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
     setError('');
     setData(null);
     setQty(1);
-    setInspectMode(null);
 
     const enforceCategory = requestedCategory && requestedCategory !== 'all' ? requestedCategory : undefined;
 
@@ -206,7 +200,6 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
   const relatedProducts = data.related_products.filter(
     (rel) => rel.category_slug.trim().toLowerCase() === product.category_slug.trim().toLowerCase() && rel.slug !== product.slug,
   );
-  const displayedImage = resolveMediaUrl(activeImage || product.image);
 
   return (
     <div className="mx-auto max-w-[1440px] px-5 py-8 sm:px-8 sm:py-12 lg:px-12">
@@ -229,77 +222,13 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
       {/* Main Product Grid */}
       <div className="grid gap-10 lg:grid-cols-[1.02fr_.98fr] lg:gap-14">
-        {/* Gallery with 360°, Isometric & Macro Inspection Studio */}
-        <div>
-          <button
-            type="button"
-            onClick={() => setInspectMode('360')}
-            aria-label={`Inspect ${product.name} in 360° and isometric studio view`}
-            className="group relative block aspect-[3/4] w-full overflow-hidden border border-[#24483d] bg-[#0b352b] text-left"
-          >
-            <img
-              src={displayedImage}
-              alt={product.image_alt || product.name}
-              width={860}
-              height={1146}
-              className="h-full w-full object-cover transition duration-700 group-hover:scale-[1.03]"
-            />
-            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 border border-[#d3b46e]/60 bg-[#031c17]/85 px-3 py-1.5 text-[10px] uppercase tracking-[.16em] text-[#e3c88f] backdrop-blur-sm transition group-hover:border-[#d3b46e] group-hover:bg-[#052921]">
-              <Rotate3d size={14} /> 360° · Isometric Inspect
-            </span>
-          </button>
-
-          {/* Direct Inspection Mode Launchers */}
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => setInspectMode('360')}
-              className="flex items-center justify-center gap-1.5 border border-[#24483d] bg-[#082b23] px-2.5 py-2.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0c392f]"
-            >
-              <Rotate3d size={14} className="shrink-0 text-[#d0ae68]" />
-              <span>360° Orbit</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setInspectMode('isometric')}
-              className="flex items-center justify-center gap-1.5 border border-[#24483d] bg-[#082b23] px-2.5 py-2.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0c392f]"
-            >
-              <Box size={14} className="shrink-0 text-[#d0ae68]" />
-              <span>Isometric View</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setInspectMode('macro')}
-              className="flex items-center justify-center gap-1.5 border border-[#24483d] bg-[#082b23] px-2.5 py-2.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0c392f]"
-            >
-              <ZoomIn size={14} className="shrink-0 text-[#d0ae68]" />
-              <span>Macro Zoom</span>
-            </button>
-          </div>
-
-          {gallery.length > 1 && (
-            <div className="mt-4 flex gap-3 overflow-x-auto">
-              {gallery.map((imgUrl, idx) => (
-                <button
-                  key={`${imgUrl}-${idx}`}
-                  type="button"
-                  onClick={() => setActiveImage(imgUrl)}
-                  className={`h-24 w-20 shrink-0 overflow-hidden border transition ${
-                    (activeImage || product.image) === imgUrl
-                      ? 'border-[#d3b46e]'
-                      : 'border-[#24483d] opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <img
-                    src={resolveMediaUrl(imgUrl)}
-                    alt={`${product.name} view ${idx + 1}`}
-                    className="h-full w-full object-cover"
-                  />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        {/* Interactive 360°, Multi-Angle, 3D & Magnifying Glass Product Gallery */}
+        <ProductViewer360
+          product={product}
+          gallery={gallery}
+          activeImage={activeImage || product.image}
+          onSelectImage={setActiveImage}
+        />
 
         {/* Details & Actions */}
         <div className="flex flex-col justify-start">
@@ -508,17 +437,6 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
           </div>
         </div>
       </div>
-
-      {/* Interactive 360°, Isometric & Macro Craft Inspection Studio */}
-      {inspectMode && (
-        <ProductInspectorModal
-          product={product}
-          gallery={gallery}
-          initialImage={activeImage || product.image}
-          initialMode={inspectMode}
-          onClose={() => setInspectMode(null)}
-        />
-      )}
 
       {/* Same-Category Related Products Section */}
       {relatedProducts.length > 0 && (

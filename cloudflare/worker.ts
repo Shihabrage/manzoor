@@ -78,6 +78,9 @@ type ProductRow = {
   image: string;
   image_alt: string;
   gallery_json: string;
+  frames_360_json?: string;
+  perspective_images_json?: string;
+  model_3d_url?: string;
   is_featured: number;
   is_published: number;
   sort_order: number;
@@ -591,6 +594,51 @@ function parseGallery(raw: string, fallback: string): string[] {
   return fallback ? [fallback] : [];
 }
 
+const PERSPECTIVE_KEYS = ['front', 'back', 'left', 'right', 'three_quarter', 'top', 'bottom'] as const;
+
+function parseFrames360(raw?: string): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((item): item is string => typeof item === 'string' && isValidImageReference(item))
+        .slice(0, 120);
+    }
+  } catch {
+    // fallback to empty
+  }
+  return [];
+}
+
+function parsePerspectiveImages(raw?: string): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const out: Record<string, string> = {};
+      for (const key of PERSPECTIVE_KEYS) {
+        const value = (parsed as Record<string, unknown>)[key];
+        if (typeof value === 'string' && isValidImageReference(value)) {
+          out[key] = value.trim();
+        }
+      }
+      return out;
+    }
+  } catch {
+    // fallback to empty
+  }
+  return {};
+}
+
+function isValidModel3dReference(raw: string): boolean {
+  const value = raw.trim();
+  if (!value) return true;
+  if (value.length > 500) return false;
+  if (!(value.startsWith('/') || /^https?:\/\//i.test(value))) return false;
+  return /\.(glb|gltf)(\?.*)?$/i.test(value);
+}
+
 function stockImageCategory(imageUrl: string): string | null {
   if (!imageUrl.startsWith('/images/products/')) return null;
   const filename = imageUrl.slice('/images/products/'.length).toLowerCase();
@@ -625,6 +673,10 @@ function formatProduct(row: ProductRow) {
       ? (safeGallery[0] ?? row.image)
       : row.image;
 
+  const frames360 = parseFrames360(row.frames_360_json);
+  const perspectiveImages = parsePerspectiveImages(row.perspective_images_json);
+  const model3dUrl = row.model_3d_url && isValidModel3dReference(row.model_3d_url) ? row.model_3d_url.trim() : null;
+
   return {
     id: row.id,
     slug: row.slug,
@@ -642,6 +694,9 @@ function formatProduct(row: ProductRow) {
     image: safeImage,
     image_alt: row.image_alt,
     gallery: safeGallery.length ? safeGallery : safeImage ? [safeImage] : [],
+    frames_360: frames360,
+    perspective_images: perspectiveImages,
+    model_3d_url: model3dUrl || null,
     is_featured: Boolean(row.is_featured),
     is_published: Boolean(row.is_published),
     sort_order: row.sort_order,
@@ -1834,6 +1889,20 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
       return jsonResponse({ detail: `Category "${categorySlug}" does not exist. Select a valid category.` }, 400, request, env);
     }
 
+    const frames360 = Array.isArray(payload.frames_360)
+      ? payload.frames_360
+          .filter((item): item is string => typeof item === 'string' && isValidImageReference(item))
+          .slice(0, 120)
+      : [];
+    const perspectiveImages =
+      payload.perspective_images && typeof payload.perspective_images === 'object' && !Array.isArray(payload.perspective_images)
+        ? parsePerspectiveImages(JSON.stringify(payload.perspective_images))
+        : {};
+    const model3dUrl = typeof payload.model_3d_url === 'string' ? payload.model_3d_url.trim() : '';
+    if (model3dUrl && !isValidModel3dReference(model3dUrl)) {
+      return jsonResponse({ detail: 'model_3d_url must be a valid .glb or .gltf path or URL.' }, 400, request, env);
+    }
+
     const imageCategoryError = validateCategoryImages(categorySlug, [image, ...gallery]);
     if (imageCategoryError) {
       return jsonResponse({ detail: imageCategoryError }, 400, request, env);
@@ -1844,8 +1913,9 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
         `INSERT INTO products (
           slug, sku, category_slug, name, subtitle, description, material, dimensions,
           price, compare_at_price, stock, image, image_alt, gallery_json,
+          frames_360_json, perspective_images_json, model_3d_url,
           is_featured, is_published, sort_order
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           slug,
@@ -1862,6 +1932,9 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
           image,
           imageAlt,
           JSON.stringify(gallery.length ? gallery : [image]),
+          JSON.stringify(frames360),
+          JSON.stringify(perspectiveImages),
+          model3dUrl,
           isFeatured,
           isPublished,
           sortOrder,
@@ -1955,6 +2028,26 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
       effectiveGallery = valid;
       updates.push('gallery_json = ?');
       values.push(JSON.stringify(valid));
+    }
+    if (Array.isArray(payload.frames_360)) {
+      const validFrames = payload.frames_360
+        .filter((item): item is string => typeof item === 'string' && isValidImageReference(item))
+        .slice(0, 120);
+      updates.push('frames_360_json = ?');
+      values.push(JSON.stringify(validFrames));
+    }
+    if (payload.perspective_images && typeof payload.perspective_images === 'object' && !Array.isArray(payload.perspective_images)) {
+      const validPerspectives = parsePerspectiveImages(JSON.stringify(payload.perspective_images));
+      updates.push('perspective_images_json = ?');
+      values.push(JSON.stringify(validPerspectives));
+    }
+    if (typeof payload.model_3d_url === 'string' || payload.model_3d_url === null) {
+      const nextModelUrl = typeof payload.model_3d_url === 'string' ? payload.model_3d_url.trim() : '';
+      if (nextModelUrl && !isValidModel3dReference(nextModelUrl)) {
+        return jsonResponse({ detail: 'model_3d_url must be a valid .glb or .gltf path or URL.' }, 400, request, env);
+      }
+      updates.push('model_3d_url = ?');
+      values.push(nextModelUrl);
     }
 
     const imageCategoryError = validateCategoryImages(effectiveCategory, [effectiveImage, ...effectiveGallery]);

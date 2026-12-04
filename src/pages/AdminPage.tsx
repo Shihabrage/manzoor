@@ -108,6 +108,9 @@ export function AdminPage() {
     stock: 10,
     image: '',
     gallery: [] as string[],
+    frames_360_text: '',
+    perspective_images: {} as Record<string, string>,
+    model_3d_url: '',
     image_alt: '',
     is_featured: false,
     is_published: true,
@@ -270,6 +273,9 @@ export function AdminPage() {
       stock: p.stock,
       image: p.image,
       gallery,
+      frames_360_text: (p.frames_360 ?? []).join('\n'),
+      perspective_images: { ...(p.perspective_images ?? {}) },
+      model_3d_url: p.model_3d_url ?? '',
       image_alt: p.image_alt,
       is_featured: p.is_featured,
       is_published: p.is_published,
@@ -293,6 +299,9 @@ export function AdminPage() {
       stock: 10,
       image: '',
       gallery: [],
+      frames_360_text: '',
+      perspective_images: {},
+      model_3d_url: '',
       image_alt: '',
       is_featured: false,
       is_published: true,
@@ -312,8 +321,18 @@ export function AdminPage() {
       return;
     }
     try {
+      const frames_360 = productForm.frames_360_text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const perspective_images = Object.fromEntries(
+        Object.entries(productForm.perspective_images)
+          .map(([k, v]) => [k, v.trim()])
+          .filter(([, v]) => Boolean(v)),
+      );
+      const { frames_360_text: _ignoredFramesText, ...restForm } = productForm;
       const payload = {
-        ...productForm,
+        ...restForm,
         slug: productForm.slug || slugify(productForm.name),
         price: Number(productForm.price),
         compare_at_price: null,
@@ -321,6 +340,9 @@ export function AdminPage() {
         sort_order: Number(productForm.sort_order),
         image_alt: productForm.image_alt || productForm.name,
         gallery: productForm.gallery.length ? productForm.gallery : [productForm.image],
+        frames_360,
+        perspective_images,
+        model_3d_url: productForm.model_3d_url.trim() || null,
       };
       if (editingProductSlug) {
         await updateAdminProduct(token, editingProductSlug, payload);
@@ -1071,6 +1093,74 @@ export function AdminPage() {
                 }
                 onError={(msg) => setNotice(msg)}
               />
+
+              <details className="border border-[#24483d] bg-[#041d17] p-3">
+                <summary className="cursor-pointer select-none text-[10px] font-semibold uppercase tracking-[.15em] text-[#e3c88f]">
+                  Optional: 360° Frames, Perspective Angles &amp; 3D Model (.glb/.gltf)
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <label className="block">
+                    <span className="text-[10px] uppercase tracking-[.12em] text-[#9ea79d]">
+                      3D Model URL (.glb or .gltf)
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="/models/gulshan-ivory-satchel.glb or https://..."
+                      value={productForm.model_3d_url}
+                      onChange={(e) => setProductForm({ ...productForm, model_3d_url: e.target.value })}
+                      className="mt-1 w-full border border-[#315348] bg-[#031c17] px-2.5 py-2 text-xs"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[10px] uppercase tracking-[.12em] text-[#9ea79d]">
+                      360° Frame Sequence URLs (24, 36, 48, or 72 ordered frames — one URL per line)
+                    </span>
+                    <textarea
+                      rows={3}
+                      placeholder={'/360/gulshan-ivory-top-handle-satchel/frame-01.webp\n/360/gulshan-ivory-top-handle-satchel/frame-02.webp'}
+                      value={productForm.frames_360_text}
+                      onChange={(e) => setProductForm({ ...productForm, frames_360_text: e.target.value })}
+                      className="mt-1 w-full border border-[#315348] bg-[#031c17] px-2.5 py-2 font-mono text-[11px]"
+                    />
+                  </label>
+
+                  <div>
+                    <p className="mb-1.5 text-[10px] uppercase tracking-[.12em] text-[#9ea79d]">
+                      Dedicated Perspective Photographs (Front, Back, Left, Right, 3/4, Top, Bottom)
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(
+                        [
+                          ['front', 'Front View'],
+                          ['three_quarter', 'Three-Quarter View'],
+                          ['back', 'Back View'],
+                          ['left', 'Left-Side View'],
+                          ['right', 'Right-Side View'],
+                          ['top', 'Top View'],
+                          ['bottom', 'Bottom View'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label key={key} className="block">
+                          <span className="text-[9px] uppercase tracking-[.12em] text-[#c5c3b6]">{label}</span>
+                          <input
+                            type="text"
+                            placeholder="/images/products/..."
+                            value={productForm.perspective_images[key] ?? ''}
+                            onChange={(e) =>
+                              setProductForm((f) => ({
+                                ...f,
+                                perspective_images: { ...f.perspective_images, [key]: e.target.value },
+                              }))
+                            }
+                            className="mt-0.5 w-full border border-[#315348] bg-[#031c17] px-2 py-1.5 text-[11px]"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </details>
 
               <div className="flex items-center gap-5 pt-1">
                 <label className="inline-flex items-center gap-2">
