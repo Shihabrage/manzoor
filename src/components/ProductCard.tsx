@@ -1,10 +1,12 @@
-import { ArrowUpRight, Heart } from 'lucide-react';
-import type { MouseEvent } from 'react';
+import { Check, Heart, ShoppingCart } from 'lucide-react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { resolveMediaUrl, type Product } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function ProductCard({ product }: { product: Product }) {
-  const { navigate, toggleWishlist, isWishlisted, formatPrice } = useStore();
+  const { navigate, addToCart, toggleWishlist, isWishlisted, formatPrice } = useStore();
+  const [justAdded, setJustAdded] = useState(false);
+  const addedTimerRef = useRef<number | null>(null);
   const detailHref = `/product/${product.category_slug}/${product.slug}`;
   const wishlisted = isWishlisted(product.slug);
   const outOfStock = product.stock <= 0;
@@ -13,10 +15,28 @@ export function ProductCard({ product }: { product: Product }) {
       ? product.gallery[1]
       : null;
 
+  useEffect(() => {
+    return () => {
+      if (addedTimerRef.current) window.clearTimeout(addedTimerRef.current);
+    };
+  }, []);
+
   function openDetail(event: MouseEvent<HTMLAnchorElement>) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     navigate(detailHref);
+  }
+
+  function handleAddToCart(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
+    if (outOfStock) {
+      navigate(detailHref);
+      return;
+    }
+    addToCart(product, 1, true);
+    setJustAdded(true);
+    if (addedTimerRef.current) window.clearTimeout(addedTimerRef.current);
+    addedTimerRef.current = window.setTimeout(() => setJustAdded(false), 1400);
   }
 
   return (
@@ -87,14 +107,28 @@ export function ProductCard({ product }: { product: Product }) {
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#24483d] pt-3.5">
           <span className="text-[14px] font-medium tracking-[.02em] text-[#f3eddf]">{formatPrice(product.price)}</span>
 
-          <a
-            href={detailHref}
-            onClick={openDetail}
-            className="inline-flex items-center gap-1 text-[9px] font-medium uppercase tracking-[.18em] text-[#d0ae68] transition group-hover:text-[#f3eddf]"
+          <button
+            type="button"
+            onClick={handleAddToCart}
+            aria-label={outOfStock ? `Inquire about ${product.name}` : `Add ${product.name} to cart`}
+            className={`inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[.15em] transition-all duration-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d3b46e] ${
+              justAdded
+                ? 'border-[#d3b46e] bg-[#d3b46e] text-[#031c17]'
+                : 'border-[#d3b46e]/55 bg-[#05241d] text-[#e3c88f] hover:border-[#d3b46e] hover:bg-[#d3b46e] hover:text-[#031c17] hover:shadow-[0_6px_18px_rgba(211,180,110,0.28)]'
+            }`}
           >
-            {outOfStock ? 'Inquire' : 'Discover'}
-            <ArrowUpRight size={13} strokeWidth={1.6} className="transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-          </a>
+            {justAdded ? (
+              <>
+                <Check size={13} strokeWidth={2.2} />
+                <span>Added</span>
+              </>
+            ) : (
+              <>
+                <ShoppingCart size={13} strokeWidth={1.8} />
+                <span>{outOfStock ? 'Inquire' : 'Add to Cart'}</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
     </article>
