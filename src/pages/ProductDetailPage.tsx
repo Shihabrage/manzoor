@@ -1,21 +1,23 @@
 import {
   ArrowLeft,
   ArrowUpRight,
+  Box,
   Check,
   ChevronRight,
   Gift,
   Heart,
   Minus,
   Plus,
+  Rotate3d,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
   Truck,
-  X,
   ZoomIn,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
+import { ProductInspectorModal, type InspectMode } from '@/components/ProductInspectorModal';
 import { usePageMeta } from '@/lib/seo';
 import {
   formatBDT,
@@ -33,7 +35,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeImage, setActiveImage] = useState('');
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [inspectMode, setInspectMode] = useState<InspectMode | null>(null);
   const [qty, setQty] = useState(1);
 
   const requestedCategory = categorySlug.trim().toLowerCase();
@@ -44,7 +46,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
     setError('');
     setData(null);
     setQty(1);
-    setLightboxOpen(false);
+    setInspectMode(null);
 
     const enforceCategory = requestedCategory && requestedCategory !== 'all' ? requestedCategory : undefined;
 
@@ -82,15 +84,6 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
       active = false;
     };
   }, [requestedCategory, productSlug]);
-
-  useEffect(() => {
-    if (!lightboxOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxOpen]);
 
   const productJsonLd = useMemo(() => {
     if (!data?.product) return null;
@@ -236,12 +229,12 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
       {/* Main Product Grid */}
       <div className="grid gap-10 lg:grid-cols-[1.02fr_.98fr] lg:gap-14">
-        {/* Gallery with Fullscreen Zoom Lightbox */}
+        {/* Gallery with 360°, Isometric & Macro Inspection Studio */}
         <div>
           <button
             type="button"
-            onClick={() => setLightboxOpen(true)}
-            aria-label={`Inspect ${product.name} full screen`}
+            onClick={() => setInspectMode('360')}
+            aria-label={`Inspect ${product.name} in 360° and isometric studio view`}
             className="group relative block aspect-[3/4] w-full overflow-hidden border border-[#24483d] bg-[#0b352b] text-left"
           >
             <img
@@ -251,10 +244,38 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
               height={1146}
               className="h-full w-full object-cover transition duration-700 group-hover:scale-[1.03]"
             />
-            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 border border-[#d3b46e]/50 bg-[#031c17]/80 px-3 py-1.5 text-[9px] uppercase tracking-[.16em] text-[#e3c88f] backdrop-blur-sm transition group-hover:border-[#d3b46e]">
-              <ZoomIn size={13} /> Inspect Detail
+            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 border border-[#d3b46e]/60 bg-[#031c17]/85 px-3 py-1.5 text-[10px] uppercase tracking-[.16em] text-[#e3c88f] backdrop-blur-sm transition group-hover:border-[#d3b46e] group-hover:bg-[#052921]">
+              <Rotate3d size={14} /> 360° · Isometric Inspect
             </span>
           </button>
+
+          {/* Direct Inspection Mode Launchers */}
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => setInspectMode('360')}
+              className="flex items-center justify-center gap-1.5 border border-[#24483d] bg-[#082b23] px-2.5 py-2.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0c392f]"
+            >
+              <Rotate3d size={14} className="shrink-0 text-[#d0ae68]" />
+              <span>360° Orbit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectMode('isometric')}
+              className="flex items-center justify-center gap-1.5 border border-[#24483d] bg-[#082b23] px-2.5 py-2.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0c392f]"
+            >
+              <Box size={14} className="shrink-0 text-[#d0ae68]" />
+              <span>Isometric View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectMode('macro')}
+              className="flex items-center justify-center gap-1.5 border border-[#24483d] bg-[#082b23] px-2.5 py-2.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0c392f]"
+            >
+              <ZoomIn size={14} className="shrink-0 text-[#d0ae68]" />
+              <span>Macro Zoom</span>
+            </button>
+          </div>
 
           {gallery.length > 1 && (
             <div className="mt-4 flex gap-3 overflow-x-auto">
@@ -488,30 +509,15 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
         </div>
       </div>
 
-      {/* Fullscreen Image Lightbox */}
-      {lightboxOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${product.name} zoom view`}
-          onClick={() => setLightboxOpen(false)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxOpen(false)}
-            aria-label="Close zoom view"
-            className="fixed right-5 top-5 grid h-11 w-11 place-items-center rounded-full border border-[#d3b46e]/60 bg-[#031c17] text-[#e3c88f] hover:border-[#d3b46e]"
-          >
-            <X size={20} />
-          </button>
-          <img
-            src={displayedImage}
-            alt={product.image_alt || product.name}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[92vw] border border-[#d3b46e]/40 object-contain shadow-2xl"
-          />
-        </div>
+      {/* Interactive 360°, Isometric & Macro Craft Inspection Studio */}
+      {inspectMode && (
+        <ProductInspectorModal
+          product={product}
+          gallery={gallery}
+          initialImage={activeImage || product.image}
+          initialMode={inspectMode}
+          onClose={() => setInspectMode(null)}
+        />
       )}
 
       {/* Same-Category Related Products Section */}
