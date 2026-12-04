@@ -8,9 +8,10 @@ import {
 } from '@/lib/store-api';
 
 const PRESET_MODELS = [
-  { value: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Recommended · Fast & Smart)' },
-  { value: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite (Ultra-Fast / Low Cost)' },
-  { value: 'gemini-2.0-flash', label: 'gemini-2.0-flash (Fallback)' },
+  { value: 'gemini-3.8-flash', label: 'gemini-3.8-flash (Recommended · Latest Flagship Flash)' },
+  { value: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Fastest & Lowest Cost)' },
+  { value: 'gemini-3.6-flash', label: 'gemini-3.6-flash (Balanced Flash)' },
+  { value: 'gemini-3.1-flash-lite', label: 'gemini-3.1-flash-lite (Ultra-Low Cost)' },
 ];
 
 const MANZOOR_DEFAULT_FIELDS = {
@@ -94,7 +95,7 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
     api_key_masked: initialSettings?.api_key_masked ?? '',
     has_saved_admin_key: initialSettings?.has_saved_admin_key ?? false,
     has_env_secret_key: initialSettings?.has_env_secret_key ?? false,
-    gemini_model: initialSettings?.gemini_model ?? 'gemini-2.5-flash',
+    gemini_model: initialSettings?.gemini_model ?? 'gemini-3.8-flash',
     bot_name: initialSettings?.bot_name ?? MANZOOR_DEFAULT_FIELDS.bot_name,
     welcome_message: initialSettings?.welcome_message ?? MANZOOR_DEFAULT_FIELDS.welcome_message,
     persona_prompt: initialSettings?.persona_prompt ?? MANZOOR_DEFAULT_FIELDS.persona_prompt,

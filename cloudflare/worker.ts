@@ -1565,7 +1565,7 @@ async function handleSendCustomerMessage(request: Request, env: Env, ctx: Execut
   const systemPrompt = await buildChatbotSystemPrompt(env.DB, settings, phone);
   const aiResult = await callGeminiChat({
     apiKey: resolvedKey.key,
-    preferredModel: settings.gemini_model || env.GEMINI_MODEL || 'gemini-2.5-flash',
+    preferredModel: settings.gemini_model || env.GEMINI_MODEL || 'gemini-3.8-flash',
     systemPrompt,
     history: recentRows.results ?? [],
     userMessage: message,
@@ -2797,7 +2797,7 @@ async function handleAdminChatbotTest(request: Request, env: Env): Promise<Respo
   const systemPrompt = await buildChatbotSystemPrompt(env.DB, mergedSettings);
   const result = await callGeminiChat({
     apiKey: resolvedKey.key,
-    preferredModel: mergedSettings.gemini_model || env.GEMINI_MODEL || 'gemini-2.5-flash',
+    preferredModel: mergedSettings.gemini_model || env.GEMINI_MODEL || 'gemini-3.8-flash',
     systemPrompt,
     history: [],
     userMessage: testMessage,

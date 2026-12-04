@@ -57,7 +57,7 @@ export type GeminiChatResult = {
 export const DEFAULT_CHATBOT_SETTINGS: Omit<ChatbotSettingsRow, 'key' | 'updated_at'> = {
   enabled: 1,
   gemini_api_key: '',
-  gemini_model: 'gemini-2.5-flash',
+  gemini_model: 'gemini-3.8-flash',
   bot_name: 'MANZOOR Concierge AI',
   welcome_message:
     'Assalamu Alaikum! Welcome to MANZOOR Client Care. Ask me about our handbags, hijabs, everyday jewelry, pricing, delivery, or your order—in English or Bangla.',
@@ -238,7 +238,7 @@ export function formatAdminChatbotResponse(env: ChatbotEnv, settings: ChatbotSet
     api_key_masked: resolved.key ? maskApiKey(resolved.key) : '',
     has_saved_admin_key: Boolean((settings.gemini_api_key || '').trim()),
     has_env_secret_key: Boolean((env.GEMINI_API_KEY || '').trim()),
-    gemini_model: settings.gemini_model || env.GEMINI_MODEL || 'gemini-2.5-flash',
+    gemini_model: settings.gemini_model || env.GEMINI_MODEL || 'gemini-3.8-flash',
     bot_name: settings.bot_name || DEFAULT_CHATBOT_SETTINGS.bot_name,
     welcome_message: settings.welcome_message,
     persona_prompt: settings.persona_prompt,
@@ -501,7 +501,7 @@ function buildGeminiContents(history: ChatbotHistoryItem[], latestUserMessage: s
 type GeminiRawResponse = {
   candidates?: Array<{
     content?: {
-      parts?: Array<{ text?: string }>;
+      parts?: Array<{ text?: string; thought?: boolean }>;
     };
     finishReason?: string;
   }>;
@@ -512,6 +512,43 @@ type GeminiRawResponse = {
   };
 };
 
+const RETIRED_MODEL_MAP: Record<string, string> = {
+  'gemini-2.0-flash': 'gemini-3.8-flash',
+  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-flash': 'gemini-3.8-flash',
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+};
+
+const LIVE_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+];
+
+function buildGenerationConfig(model: string, includeThinkingConfig: boolean): Record<string, unknown> {
+  const lower = model.toLowerCase();
+  const isGemini3OrNewer = /^gemini-[34]/.test(lower);
+  if (isGemini3OrNewer) {
+    return {
+      maxOutputTokens: 2048,
+      ...(includeThinkingConfig
+        ? {
+            thinkingConfig: {
+              thinkingLevel: 'LOW',
+              includeThoughts: false,
+            },
+          }
+        : {}),
+    };
+  }
+  return {
+    temperature: 0.35,
+    maxOutputTokens: 1024,
+  };
+}
+
 async function invokeGeminiEndpoint(params: {
   gateway: 'ai_studio' | 'vertex_express';
   apiKey: string;
@@ -519,6 +556,7 @@ async function invokeGeminiEndpoint(params: {
   systemPrompt: string;
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   timeoutMs: number;
+  includeThinkingConfig?: boolean;
 }): Promise<{ ok: boolean; status: number; text: string; errorMessage: string }> {
   const url =
     params.gateway === 'ai_studio'
@@ -541,10 +579,7 @@ async function invokeGeminiEndpoint(params: {
           parts: [{ text: params.systemPrompt }],
         },
         contents: params.contents,
-        generationConfig: {
-          temperature: 0.35,
-          maxOutputTokens: 600,
-        },
+        generationConfig: buildGenerationConfig(params.model, params.includeThinkingConfig ?? true),
       }),
     });
 
@@ -556,7 +591,8 @@ async function invokeGeminiEndpoint(params: {
 
     const parts = data?.candidates?.[0]?.content?.parts ?? [];
     const text = parts
-      .map((p) => (typeof p.text === 'string' ? p.text : ''))
+      .filter((p) => !p.thought && typeof p.text === 'string')
+      .map((p) => p.text ?? '')
       .join('')
       .trim();
 
@@ -603,8 +639,10 @@ export async function callGeminiChat(params: {
   }
 
   const contents = buildGeminiContents(params.history, params.userMessage);
+  const rawPreferred = params.preferredModel.trim().replace(/^models\//i, '');
+  const normalizedPreferred = RETIRED_MODEL_MAP[rawPreferred.toLowerCase()] ?? rawPreferred;
   const candidateModels = Array.from(
-    new Set([params.preferredModel.trim() || 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash']),
+    new Set([normalizedPreferred || 'gemini-3.8-flash', ...LIVE_FALLBACK_MODELS]),
   );
 
   // Supports both standard AI Studio keys (AIza... and AQ...) and Vertex AI Express keys (AQ...)
@@ -615,14 +653,28 @@ export async function callGeminiChat(params: {
     let gatewayBlocked = false;
 
     for (const model of candidateModels) {
-      const attempt = await invokeGeminiEndpoint({
+      let attempt = await invokeGeminiEndpoint({
         gateway,
         apiKey,
         model,
         systemPrompt: params.systemPrompt,
         contents,
-        timeoutMs: 18000,
+        timeoutMs: 20000,
+        includeThinkingConfig: true,
       });
+
+      // If a model rejects thinkingConfig with 400 INVALID_ARGUMENT, retry once with plain generationConfig
+      if (!attempt.ok && attempt.status === 400 && /thinking|generation_config/i.test(attempt.errorMessage)) {
+        attempt = await invokeGeminiEndpoint({
+          gateway,
+          apiKey,
+          model,
+          systemPrompt: params.systemPrompt,
+          contents,
+          timeoutMs: 20000,
+          includeThinkingConfig: false,
+        });
+      }
 
       if (attempt.ok) {
         const parsed = parseHandoffResponse(attempt.text, params.fallbackWaitMessage);
@@ -644,8 +696,11 @@ export async function callGeminiChat(params: {
         break;
       }
 
-      // 404 means this model ID isn't available on this gateway — try next fallback model
-      if (attempt.status === 404) {
+      // 404 or retired-model 400 means try the next live fallback model
+      if (
+        attempt.status === 404 ||
+        (attempt.status === 400 && /no longer available|not found|not supported|deprecated/i.test(attempt.errorMessage))
+      ) {
         continue;
       }
 
