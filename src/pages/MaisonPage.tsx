@@ -21,18 +21,18 @@ const PAGE_COPY: Record<
     eyebrow: 'Craftsmanship · Gulshan, Dhaka',
     title: 'Crafted in Small Batches for Enduring Grace.',
     intro:
-      'Rooted in Gulshan, Dhaka and inspired by centuries of Bengal artistry, MANZOOR pairs European full-grain leathercraft with Narayanganj pit-loom Jamdani silk and hand-forged metalwork.',
+      'Rooted in Gulshan, Dhaka and inspired by centuries of Bengal artistry, MANZOOR pairs European full-grain leathercraft with Narayanganj pit-loom Jamdani silk and Grade-A cashmere hijabs.',
     metaTitle: 'Our Craft & Gulshan Studio | MANZOOR',
     metaDescription:
-      'Discover MANZOOR craftsmanship: LWG Gold-rated Italian calfskin, Narayanganj pit-loom Jamdani silk, 18k gold vermeil, and private viewings in Gulshan, Dhaka.',
+      'Discover MANZOOR craftsmanship: LWG Gold-rated Italian calfskin handbags, Narayanganj pit-loom Jamdani silk hijabs, and private viewings in Gulshan, Dhaka.',
     sections: [
       {
-        heading: 'Heirloom Material Selection',
-        body: 'Every structured handbag is cut from LWG Gold-rated full-grain Italian and Tuscan calfskin chosen for natural grain depth and lasting character. Our jewelry pieces are crafted in 2.5-micron 18k antique-gold vermeil over recycled 925 sterling silver with hand-selected natural baroque pearls.',
+        heading: 'Heirloom Leather Selection',
+        body: 'Every structured handbag is cut from LWG Gold-rated full-grain Italian and Tuscan calfskin chosen for natural grain depth, supple hand-feel, and lasting character, finished with hand-burnished edges and solid brushed-brass hardware.',
       },
       {
         heading: 'Bengal Weaving & Modest Hijab Heritage',
-        body: 'Our Jamdani silk and cashmere hijabs and scarves are woven on traditional pit looms in Narayanganj and tailored for breathable, effortless modest drape for Bangladeshi women—from everyday poise to festive dawats.',
+        body: 'Our Jamdani silk and cashmere hijabs are woven on traditional pit looms in Narayanganj and tailored for breathable, effortless modest drape for Bangladeshi women—from everyday poise to festive dawats.',
       },
       {
         heading: 'Private Viewings in Gulshan',
@@ -47,18 +47,18 @@ const PAGE_COPY: Record<
       'A MANZOOR creation is made to be carried for decades and passed down. Every piece arrives in archival presentation packaging with complimentary lifetime care from our Gulshan studio.',
     metaTitle: 'Lifetime Care & Archival Preservation | MANZOOR',
     metaDescription:
-      'Complimentary lifetime leather conditioning, brass & vermeil polishing, and archival silk & cashmere hijab care from MANZOOR in Gulshan, Dhaka.',
+      'Complimentary lifetime leather conditioning, brass hardware servicing, and archival silk & cashmere hijab care from MANZOOR in Gulshan, Dhaka.',
     sections: [
       {
-        heading: 'Full-Grain Calfskin & Small Leather Goods',
+        heading: 'Full-Grain Calfskin Handbags',
         body: 'Store your handbag upright inside its breathable cotton dust bag away from direct humidity and heat. Bring or courier your piece to our Gulshan studio anytime for complimentary conditioning, edge-paint touch-ups, and brushed-brass clasp servicing.',
       },
       {
-        heading: '18K Antique-Gold Vermeil & Natural Pearls',
-        body: 'Apply fragrance and cosmetics before wearing pearl and vermeil pieces. Wipe gently with a soft dry cloth after evening wear and store individually in your suede-lined keepsake pouch. Complimentary ultrasonic cleaning and finish care are available through our studio.',
+        heading: 'Brushed Brass Hardware & Suede Lining',
+        body: 'Wipe solid brushed-brass clasps gently with a soft dry microfiber cloth after evening wear and avoid liquid perfumes near leather edges. Our Gulshan studio offers complimentary hardware polishing and interior refreshment.',
       },
       {
-        heading: 'Silk & Cashmere Hijabs and Scarves',
+        heading: 'Silk & Cashmere Hijabs',
         body: 'Use magnetic hijab pins to protect delicate mulberry silk and Jamdani weaves. Air gently after wear and store folded with acid-free tissue inside your archival box; professional dry cleaning recommended.',
       },
     ],
@@ -164,7 +164,7 @@ export function MaisonPage({ slug }: { slug: BrandPageSlug }) {
             <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Personal Assistance</p>
             <h2 className="serif mt-2 text-3xl text-[#f3eddf]">Book a Private Viewing or Video Consultation</h2>
             <p className="mt-2 text-xs leading-relaxed text-[#c5c3b6]">
-              Visit our {brand.studio_address || 'Gulshan, Dhaka 1212'} studio by appointment or request a live WhatsApp video showing of any handbag, jewelry piece, or Jamdani silk textile.
+              Visit our {brand.studio_address || 'Gulshan, Dhaka 1212'} studio by appointment or request a live WhatsApp video showing of any leather handbag or Jamdani silk hijab.
             </p>
             <div className="mt-4 flex flex-wrap gap-4 text-[11px] text-[#d0cbbb]">
               <span className="inline-flex items-center gap-1.5">

@@ -8,10 +8,10 @@ import { useStore } from '@/lib/store-context';
 export function HomePage() {
   const { navigate, brand, categories, products, loading } = useStore();
   usePageMeta({
-    title: 'MANZOOR — Luxury Handbags, Jewelry & Hijab · Gulshan, Dhaka',
+    title: 'MANZOOR — Luxury Handbags & Hijab · Gulshan, Dhaka',
     description:
       brand.hero_description ||
-      'MANZOOR — Luxury house rooted in Gulshan, Dhaka crafting heirloom calfskin handbags, 18k gold vermeil jewelry, and modest hijabs & scarves for Bangladeshi women.',
+      'MANZOOR — Luxury house rooted in Gulshan, Dhaka crafting heirloom calfskin handbags and modest hijabs for Bangladeshi women.',
     canonicalPath: '/',
   });
   const [inquiry, setInquiry] = useState<ContactInquiry>({
@@ -161,7 +161,15 @@ export function HomePage() {
             </div>
           </div>
 
-          <div className={`grid gap-6 sm:grid-cols-2 ${categories.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'}`}>
+          <div
+            className={`grid gap-6 sm:grid-cols-2 ${
+              categories.length <= 2
+                ? 'mx-auto max-w-[960px] lg:grid-cols-2'
+                : categories.length === 3
+                  ? 'lg:grid-cols-3'
+                  : 'lg:grid-cols-4'
+            }`}
+          >
             {categories.map((cat) => (
               <a
                 key={cat.slug}
@@ -278,7 +286,7 @@ export function HomePage() {
               <div>
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Heirloom Materials</p>
                 <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
-                  Full-grain calfskin, heavy 18k gold vermeil, Grade-A cashmere &amp; Narayanganj Jamdani silk.
+                  Full-grain Italian calfskin, brushed solid brass, Grade-A cashmere &amp; Narayanganj Jamdani silk.
                 </p>
               </div>
               <div>

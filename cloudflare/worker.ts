@@ -2506,9 +2506,9 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
     const catSlug = decodeURIComponent(categoryMatch[1]).trim().toLowerCase();
     if (catSlug === 'all') {
       meta = {
-        title: 'All Creations — Luxury Handbags, Jewelry & Hijab | MANZOOR',
+        title: 'All Creations — Luxury Handbags & Hijab | MANZOOR',
         description:
-          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin, 18k gold vermeil, and modest Jamdani silk & cashmere hijabs and scarves with lifetime care.',
+          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin handbags and modest Jamdani silk & cashmere hijabs with lifetime care.',
         canonicalUrl: `${origin}/product/all`,
         imageUrl: `${origin}/images/og-cover.jpg`,
       };
