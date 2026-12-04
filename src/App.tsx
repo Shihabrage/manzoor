@@ -9,6 +9,7 @@ import { CheckoutPage } from '@/pages/CheckoutPage';
 import { HomePage } from '@/pages/HomePage';
 import { MaisonPage } from '@/pages/MaisonPage';
 import { ProductDetailPage } from '@/pages/ProductDetailPage';
+import { TrackOrderPage } from '@/pages/TrackOrderPage';
 
 function AppRoutes() {
   const { pathname } = useStore();
@@ -22,8 +23,10 @@ function AppRoutes() {
 
   if (cleanPath === '/checkout') {
     page = <CheckoutPage />;
-  } else if (cleanPath === '/atelier') {
-    page = <MaisonPage slug="atelier" />;
+  } else if (cleanPath === '/track-order') {
+    page = <TrackOrderPage />;
+  } else if (cleanPath === '/craft' || cleanPath === '/atelier') {
+    page = <MaisonPage slug="craft" />;
   } else if (cleanPath === '/care') {
     page = <MaisonPage slug="care" />;
   } else if (cleanPath === '/shipping-returns') {
@@ -48,7 +51,7 @@ function AppRoutes() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-[#062a22] text-[#f3eddf]">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-[#062a22] text-[#f3eddf]">
       <Navbar />
       <main id="main-content" className="flex-1">
         {page}

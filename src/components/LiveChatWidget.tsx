@@ -124,9 +124,9 @@ export function LiveChatWidget() {
         >
           <div className="flex items-center justify-between border-b border-[#24483d] bg-[#031c17] px-4 py-3.5">
             <div>
-              <p className="serif text-lg leading-none text-[#f3eddf]">MANZOOR Concierge</p>
+              <p className="serif text-lg leading-none text-[#f3eddf]">MANZOOR Client Care</p>
               <p className="mt-1 text-[10px] text-[#c5c3b6]">
-                {activePhone ? `Private session · ${activePhone}` : 'Direct Dhaka Atelier Concierge'}
+                {activePhone ? `Private session · ${activePhone}` : 'Direct Gulshan Studio Support'}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -154,10 +154,10 @@ export function LiveChatWidget() {
           {!activePhone ? (
             <form onSubmit={handleConnectPhone} className="flex flex-1 flex-col justify-center gap-4 p-5">
               <div>
-                <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Private Concierge · সরাসরি বার্তা</p>
-                <h3 className="serif mt-1.5 text-2xl">Speak with our Dhaka Atelier</h3>
+                <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Direct Support · সরাসরি বার্তা</p>
+                <h3 className="serif mt-1.5 text-2xl">Speak with our Gulshan Studio</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#b8b8ac]">
-                  Enter your mobile number to start a private conversation with our concierge team.
+                  Enter your mobile number to start a private conversation with our client care team.
                 </p>
               </div>
 

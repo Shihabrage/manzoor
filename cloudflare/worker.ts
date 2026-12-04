@@ -7,6 +7,11 @@ export interface Env {
   R2_FREE_TIER_BYTES?: string;
   ADMIN_API_TOKEN?: string;
   BREVO_API_KEY?: string;
+  ADMIN_WHATSAPP_NUMBER?: string;
+  WHATSAPP_CALLMEBOT_APIKEY?: string;
+  WHATSAPP_CLOUD_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
+  ADMIN_ORDER_WEBHOOK_URL?: string;
 }
 
 type BrandContentRow = {
@@ -184,13 +189,38 @@ async function sendOrderConfirmationEmail(
     )
     .join('');
 
+  const itemsPlain = params.items
+    .map((it) => `- ${it.name} x${it.quantity}: BDT ${it.lineTotal.toLocaleString('en-IN')}`)
+    .join('\n');
+
+  const textContent = [
+    `MANZOOR — Dhaka`,
+    ``,
+    `Dear ${params.customerName},`,
+    ``,
+    `Thank you for your order ${params.orderNumber}. Our Gulshan studio team has received it and will confirm dispatch and white-glove delivery shortly.`,
+    ``,
+    `Order Summary:`,
+    itemsPlain,
+    `Total (${params.paymentMethod.toUpperCase()}): BDT ${params.total.toLocaleString('en-IN')}`,
+    ``,
+    `Every MANZOOR piece arrives in archival presentation packaging with complimentary lifetime care.`,
+    `Track your order anytime at: https://manzoorbd.com/track-order`,
+    ``,
+    `Questions? Reply directly to this email or message our WhatsApp support at +8801534643289.`,
+    ``,
+    `Manzoor | Quietly yours.`,
+    `Gulshan, Dhaka 1212, Bangladesh`,
+    `https://manzoorbd.com`,
+  ].join('\n');
+
   const htmlContent = `
     <div style="font-family:Georgia,serif;background:#f8f6ee;color:#062a22;padding:32px 20px;">
       <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d8cfb8;padding:32px;">
-        <p style="font-family:sans-serif;font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#9b7a37;margin:0;">MANZOOR · Dhaka Atelier</p>
+        <p style="font-family:sans-serif;font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#9b7a37;margin:0;">MANZOOR · Gulshan, Dhaka</p>
         <h1 style="font-size:28px;font-weight:500;margin:12px 0 8px;">Thank you, ${escapeHtml(params.customerName)}.</h1>
         <p style="font-family:sans-serif;font-size:13px;line-height:1.7;color:#3d4d46;">
-          Your order <strong>${escapeHtml(params.orderNumber)}</strong> has been received by our Dhaka atelier. Our concierge team will confirm dispatch and white-glove delivery shortly.
+          Your order <strong>${escapeHtml(params.orderNumber)}</strong> has been received by our Gulshan studio. Our client care team will confirm dispatch and white-glove delivery shortly.
         </p>
         <table style="width:100%;border-collapse:collapse;font-family:sans-serif;font-size:13px;margin:20px 0;">
           ${itemsHtml}
@@ -200,10 +230,11 @@ async function sendOrderConfirmationEmail(
           </tr>
         </table>
         <p style="font-family:sans-serif;font-size:12px;line-height:1.7;color:#55635d;border-top:1px solid #e5e0d4;padding-top:16px;margin-top:20px;">
-          Every MANZOOR creation arrives in archival presentation packaging with complimentary lifetime atelier care.<br/>
-          Questions? Reply directly to this email or write to <a href="mailto:hello@manzoorbd.com" style="color:#062a22;">hello@manzoorbd.com</a>.
+          Every MANZOOR creation arrives in archival presentation packaging with complimentary lifetime care.<br/>
+          Questions? Reply directly to this email, write to <a href="mailto:hello@manzoorbd.com" style="color:#062a22;">hello@manzoorbd.com</a>, or WhatsApp <a href="https://wa.me/8801534643289" style="color:#062a22;">+8801534643289</a>.
         </p>
-        <p style="font-size:13px;font-style:italic;color:#9b7a37;margin:16px 0 0;">Manzoor | Quietly yours.</p>
+        <p style="font-size:13px;font-style:italic;color:#9b7a37;margin:16px 0 4px;">Manzoor | Quietly yours.</p>
+        <p style="font-family:sans-serif;font-size:11px;color:#7a8580;margin:0;">Gulshan, Dhaka 1212, Bangladesh · manzoorbd.com</p>
       </div>
     </div>
   `;
@@ -217,14 +248,186 @@ async function sendOrderConfirmationEmail(
       },
       body: JSON.stringify({
         sender: { name: 'Manzoor', email: 'hello@manzoorbd.com' },
+        replyTo: { name: 'Manzoor Client Care', email: 'hello@manzoorbd.com' },
         to: [{ email: params.toEmail, name: params.customerName }],
-        subject: `MANZOOR Order Confirmed — ${params.orderNumber}`,
+        subject: `Order Confirmed — ${params.orderNumber} | MANZOOR`,
+        textContent,
         htmlContent,
       }),
     });
   } catch {
     // Non-blocking: order is already committed in D1
   }
+}
+
+const DEFAULT_ADMIN_WHATSAPP = '+8801534643289';
+
+function formatWhatsAppIntlDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '8801534643289';
+  if (digits.startsWith('880')) return digits;
+  if (digits.startsWith('0') && digits.length === 11) return `88${digits}`;
+  return digits;
+}
+
+type AdminOrderAlertPayload = {
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  deliveryZone: string;
+  country: string;
+  shippingAddress: string;
+  paymentMethod: string;
+  bkashTrxId?: string;
+  paymentReference?: string;
+  orderNote?: string;
+  total: number;
+  items: Array<{ name: string; quantity: number; lineTotal: number }>;
+  adminWhatsappNumber?: string;
+};
+
+async function notifyAdminNewOrder(
+  env: Env,
+  payload: AdminOrderAlertPayload,
+): Promise<{ whatsapp_callmebot: boolean; whatsapp_cloud: boolean; webhook: boolean; email: boolean }> {
+  const result = { whatsapp_callmebot: false, whatsapp_cloud: false, webhook: false, email: false };
+  const adminDigits = formatWhatsAppIntlDigits(
+    env.ADMIN_WHATSAPP_NUMBER || payload.adminWhatsappNumber || DEFAULT_ADMIN_WHATSAPP,
+  );
+  const itemsText = payload.items
+    .map((it) => `• ${it.name} × ${it.quantity} (৳${it.lineTotal.toLocaleString('en-IN')})`)
+    .join('\n');
+  const zoneLabel =
+    payload.deliveryZone === 'inside_dhaka'
+      ? 'Inside Dhaka'
+      : payload.deliveryZone === 'outside_dhaka'
+        ? 'Outside Dhaka'
+        : `International (${payload.country})`;
+  const paymentDetail =
+    payload.paymentMethod === 'bkash' && payload.bkashTrxId
+      ? `bKash (TrxID: ${payload.bkashTrxId})`
+      : payload.paymentMethod === 'international'
+        ? `International${payload.paymentReference ? ` (Ref: ${payload.paymentReference})` : ''}`
+        : 'Cash on Delivery';
+
+  const whatsappText = [
+    `NEW MANZOOR ORDER: ${payload.orderNumber}`,
+    `Client: ${payload.customerName} (${payload.customerPhone})`,
+    `Delivery: ${zoneLabel}`,
+    `Address: ${payload.shippingAddress}`,
+    `Items:\n${itemsText}`,
+    `Total: ৳${payload.total.toLocaleString('en-IN')} · ${paymentDetail}`,
+    payload.orderNote ? `Note: ${payload.orderNote}` : null,
+    `Admin: https://manzoorbd.com/admin`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const tasks: Array<Promise<void>> = [];
+
+  // 1. Free Instant WhatsApp Alert via CallMeBot (https://www.callmebot.com/blog/free-api-whatsapp-messages/)
+  const callMeBotKey = (env.WHATSAPP_CALLMEBOT_APIKEY ?? '').trim();
+  if (callMeBotKey) {
+    tasks.push(
+      (async () => {
+        try {
+          const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(`+${adminDigits}`)}&text=${encodeURIComponent(whatsappText)}&apikey=${encodeURIComponent(callMeBotKey)}`;
+          const res = await fetch(url, { method: 'GET' });
+          result.whatsapp_callmebot = res.ok;
+        } catch {
+          result.whatsapp_callmebot = false;
+        }
+      })(),
+    );
+  }
+
+  // 2. Official Meta WhatsApp Cloud API (if configured)
+  const cloudToken = (env.WHATSAPP_CLOUD_TOKEN ?? '').trim();
+  const cloudPhoneId = (env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim();
+  if (cloudToken && cloudPhoneId) {
+    tasks.push(
+      (async () => {
+        try {
+          const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(cloudPhoneId)}/messages`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${cloudToken}`,
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: adminDigits,
+              type: 'text',
+              text: { preview_url: false, body: whatsappText },
+            }),
+          });
+          result.whatsapp_cloud = res.ok;
+        } catch {
+          result.whatsapp_cloud = false;
+        }
+      })(),
+    );
+  }
+
+  // 3. Optional Custom Webhook (Make / Zapier / n8n / Telegram bridge)
+  const webhookUrl = (env.ADMIN_ORDER_WEBHOOK_URL ?? '').trim();
+  if (webhookUrl && /^https:\/\//i.test(webhookUrl)) {
+    tasks.push(
+      (async () => {
+        try {
+          const res = await fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              event: 'order.created',
+              admin_whatsapp: `+${adminDigits}`,
+              message: whatsappText,
+              order: payload,
+            }),
+          });
+          result.webhook = res.ok;
+        } catch {
+          result.webhook = false;
+        }
+      })(),
+    );
+  }
+
+  // 4. Instant Admin Inbox Alert via Brevo (if BREVO_API_KEY configured)
+  const brevoKey = (env.BREVO_API_KEY ?? '').trim();
+  if (brevoKey) {
+    tasks.push(
+      (async () => {
+        try {
+          const customerWa = `https://wa.me/${formatWhatsAppIntlDigits(payload.customerPhone)}`;
+          const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'api-key': brevoKey,
+            },
+            body: JSON.stringify({
+              sender: { name: 'Manzoor Orders', email: 'hello@manzoorbd.com' },
+              replyTo: payload.customerEmail
+                ? { email: payload.customerEmail, name: payload.customerName }
+                : { email: 'hello@manzoorbd.com', name: 'Manzoor' },
+              to: [{ email: 'hello@manzoorbd.com', name: 'Manzoor Admin' }],
+              subject: `New Order ${payload.orderNumber} — ৳${payload.total.toLocaleString('en-IN')} (${payload.customerName})`,
+              textContent: whatsappText,
+              htmlContent: `<div style="font-family:sans-serif;max-width:560px;padding:24px;border:1px solid #d8cfb8;background:#ffffff;color:#062a22;"><h2 style="margin:0 0 12px;">New Order: ${escapeHtml(payload.orderNumber)}</h2><pre style="white-space:pre-wrap;font-family:sans-serif;font-size:13px;line-height:1.6;">${escapeHtml(whatsappText)}</pre><p style="margin-top:16px;"><a href="${escapeHtml(customerWa)}" style="display:inline-block;background:#062a22;color:#f3eddf;padding:10px 16px;text-decoration:none;font-size:12px;">Message Client on WhatsApp</a> &nbsp; <a href="https://manzoorbd.com/admin" style="color:#062a22;font-size:12px;">Open Admin Dashboard</a></p></div>`,
+            }),
+          });
+          result.email = res.ok;
+        } catch {
+          result.email = false;
+        }
+      })(),
+    );
+  }
+
+  await Promise.all(tasks);
+  return result;
 }
 
 function corsHeaders(request: Request, env: Env): Record<string, string> {
@@ -739,10 +942,15 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
   }
 
   const brand = await env.DB.prepare(
-    'SELECT bkash_number, delivery_inside_dhaka, delivery_outside_dhaka FROM brand_content WHERE key = ?',
+    'SELECT bkash_number, whatsapp_number, delivery_inside_dhaka, delivery_outside_dhaka FROM brand_content WHERE key = ?',
   )
     .bind('home')
-    .first<{ bkash_number: string; delivery_inside_dhaka: number; delivery_outside_dhaka: number }>();
+    .first<{
+      bkash_number: string;
+      whatsapp_number: string;
+      delivery_inside_dhaka: number;
+      delivery_outside_dhaka: number;
+    }>();
 
   const resolvedItems: Array<{
     product: ProductRow;
@@ -880,6 +1088,29 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
     );
   }
 
+  ctx.waitUntil(
+    notifyAdminNewOrder(env, {
+      orderNumber,
+      customerName,
+      customerPhone,
+      customerEmail,
+      deliveryZone,
+      country,
+      shippingAddress,
+      paymentMethod,
+      bkashTrxId: paymentMethod === 'bkash' ? bkashTrxId : '',
+      paymentReference: paymentMethod === 'international' ? paymentReference : '',
+      orderNote,
+      total,
+      items: resolvedItems.map((entry) => ({
+        name: entry.product.name,
+        quantity: entry.quantity,
+        lineTotal: entry.line_total,
+      })),
+      adminWhatsappNumber: brand?.whatsapp_number || DEFAULT_ADMIN_WHATSAPP,
+    }),
+  );
+
   return jsonResponse(
     {
       id: orderId,
@@ -911,6 +1142,69 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
     201,
     request,
     env,
+  );
+}
+
+async function handleTrackOrder(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const rawOrderNumber = (url.searchParams.get('order_number') ?? '').trim().toUpperCase();
+  const normalizedPhone = normalizePhone(url.searchParams.get('phone') ?? '');
+
+  if (!rawOrderNumber || rawOrderNumber.length < 6 || !isValidPhone(normalizedPhone)) {
+    return jsonResponse(
+      { detail: 'Please enter both your Order Number (e.g. MZ-...) and the phone number used at checkout.' },
+      400,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const order = await env.DB.prepare('SELECT * FROM orders WHERE UPPER(order_number) = ? LIMIT 1')
+    .bind(rawOrderNumber)
+    .first<OrderRow>();
+
+  if (!order || normalizePhone(order.customer_phone) !== normalizedPhone) {
+    return jsonResponse(
+      { detail: 'No matching order found for that Order Number and phone number.' },
+      404,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const itemsRes = await env.DB.prepare(
+    'SELECT product_slug, product_name, product_image, unit_price, quantity, line_total FROM order_items WHERE order_id = ? ORDER BY id ASC',
+  )
+    .bind(order.id)
+    .all<{
+      product_slug: string;
+      product_name: string;
+      product_image: string;
+      unit_price: number;
+      quantity: number;
+      line_total: number;
+    }>();
+
+  return jsonResponse(
+    {
+      order_number: order.order_number,
+      customer_name: order.customer_name,
+      delivery_zone: order.delivery_zone,
+      country: order.country,
+      payment_method: order.payment_method,
+      payment_status: order.payment_status,
+      status: order.status,
+      total: order.total,
+      created_at: order.created_at,
+      updated_at: order.updated_at,
+      items: itemsRes.results ?? [],
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store' },
   );
 }
 
@@ -2057,6 +2351,58 @@ async function handleAdminDeleteMedia(request: Request, env: Env, rawKey: string
   return jsonResponse({ detail: 'Deleted.', key }, 200, request, env);
 }
 
+async function handleAdminNotificationStatus(request: Request, env: Env): Promise<Response> {
+  const brand = await env.DB.prepare("SELECT whatsapp_number FROM brand_content WHERE key = 'home'").first<{
+    whatsapp_number: string;
+  }>();
+  const targetDigits = formatWhatsAppIntlDigits(
+    env.ADMIN_WHATSAPP_NUMBER || brand?.whatsapp_number || DEFAULT_ADMIN_WHATSAPP,
+  );
+  return jsonResponse(
+    {
+      admin_whatsapp: `+${targetDigits}`,
+      whatsapp_callmebot_configured: Boolean((env.WHATSAPP_CALLMEBOT_APIKEY ?? '').trim()),
+      whatsapp_cloud_configured: Boolean((env.WHATSAPP_CLOUD_TOKEN ?? '').trim() && (env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim()),
+      webhook_configured: Boolean((env.ADMIN_ORDER_WEBHOOK_URL ?? '').trim()),
+      brevo_email_configured: Boolean((env.BREVO_API_KEY ?? '').trim()),
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store' },
+  );
+}
+
+async function handleAdminNotificationTest(request: Request, env: Env): Promise<Response> {
+  const brand = await env.DB.prepare("SELECT whatsapp_number FROM brand_content WHERE key = 'home'").first<{
+    whatsapp_number: string;
+  }>();
+  const delivery = await notifyAdminNewOrder(env, {
+    orderNumber: 'MZ-TEST-ALERT',
+    customerName: 'MANZOOR Test Notification',
+    customerPhone: '+8801534643289',
+    deliveryZone: 'inside_dhaka',
+    country: 'Bangladesh',
+    shippingAddress: 'Gulshan, Dhaka 1212',
+    paymentMethod: 'cod',
+    orderNote: 'Live test from MANZOOR Admin Dashboard',
+    total: 34500,
+    items: [{ name: 'Dhaka Emerald Signature Tote', quantity: 1, lineTotal: 34500 }],
+    adminWhatsappNumber: brand?.whatsapp_number || DEFAULT_ADMIN_WHATSAPP,
+  });
+  return jsonResponse(
+    {
+      ok: delivery.whatsapp_callmebot || delivery.whatsapp_cloud || delivery.webhook || delivery.email,
+      admin_whatsapp: `+${formatWhatsAppIntlDigits(env.ADMIN_WHATSAPP_NUMBER || brand?.whatsapp_number || DEFAULT_ADMIN_WHATSAPP)}`,
+      delivery,
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store' },
+  );
+}
+
 // ---------- Dynamic Sitemap & Edge SEO/OG Injection ----------
 
 async function handleDynamicSitemap(env: Env): Promise<Response> {
@@ -2072,7 +2418,7 @@ async function handleDynamicSitemap(env: Env): Promise<Response> {
     ).all<{ slug: string; category_slug: string; updated_at: string }>(),
   ]);
 
-  const staticPaths = ['/', '/product/all', '/atelier', '/care', '/shipping-returns', '/privacy'];
+  const staticPaths = ['/', '/product/all', '/craft', '/care', '/shipping-returns', '/track-order', '/privacy'];
   const urls: string[] = [
     ...staticPaths.map((p) => `  <url><loc>${origin}${p}</loc></url>`),
     ...(cats.results ?? []).map((c) => `  <url><loc>${origin}/product/${encodeURIComponent(c.slug)}</loc></url>`),
@@ -2162,7 +2508,7 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
       meta = {
         title: 'All Creations — Luxury Handbags, Jewelry & Jamdani Silk | MANZOOR',
         description:
-          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin, 18k gold vermeil, and Narayanganj Jamdani silk with lifetime atelier care.',
+          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin, 18k gold vermeil, and Narayanganj Jamdani silk with lifetime care.',
         canonicalUrl: `${origin}/product/all`,
         imageUrl: `${origin}/images/og-cover.jpg`,
       };
@@ -2173,7 +2519,7 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
       if (cat) {
         const absImg = /^https?:\/\//i.test(cat.image) ? cat.image : `${origin}${cat.image}`;
         meta = {
-          title: `${cat.name} — MANZOOR Dhaka Atelier`,
+          title: `${cat.name} — MANZOOR Gulshan, Dhaka`,
           description: cat.description || `${cat.name} — ${cat.note}`,
           canonicalUrl: `${origin}/product/${cat.slug}`,
           imageUrl: absImg,
@@ -2239,6 +2585,9 @@ export default {
     if ((pathname === '/api/v1/orders' || pathname === '/api/v1/orders/') && request.method === 'POST') {
       return handleCreateOrder(request, env, ctx);
     }
+    if ((pathname === '/api/v1/orders/track' || pathname === '/api/v1/orders/track/') && request.method === 'GET') {
+      return handleTrackOrder(request, env);
+    }
     if (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/') {
       if (request.method === 'GET') return handleGetCustomerMessages(request, env);
       if (request.method === 'POST') return handleSendCustomerMessage(request, env);
@@ -2254,6 +2603,18 @@ export default {
 
       if ((pathname === '/api/v1/admin/auth/verify' || pathname === '/api/v1/admin/auth/verify/') && request.method === 'GET') {
         return jsonResponse({ ok: true }, 200, request, env);
+      }
+      if (
+        (pathname === '/api/v1/admin/notifications/status' || pathname === '/api/v1/admin/notifications/status/') &&
+        request.method === 'GET'
+      ) {
+        return handleAdminNotificationStatus(request, env);
+      }
+      if (
+        (pathname === '/api/v1/admin/notifications/test' || pathname === '/api/v1/admin/notifications/test/') &&
+        request.method === 'POST'
+      ) {
+        return handleAdminNotificationTest(request, env);
       }
       if ((pathname === '/api/v1/admin/stats' || pathname === '/api/v1/admin/stats/') && request.method === 'GET') {
         return handleAdminStats(request, env);

@@ -21,11 +21,11 @@ export function CategoryPage({ categorySlug }: { categorySlug: string }) {
     title: isAll
       ? 'All Creations — Luxury Handbags, Jewelry & Jamdani Silk | MANZOOR'
       : activeCategory
-        ? `${activeCategory.name} — MANZOOR Dhaka Atelier`
+        ? `${activeCategory.name} — MANZOOR Gulshan, Dhaka`
         : 'Collection Archive | MANZOOR',
     description: isAll
-      ? 'Explore every piece in our curated Dhaka collection—crafted in small batches from heirloom materials with complimentary lifetime atelier care.'
-      : activeCategory?.description || 'Explore curated luxury creations crafted by MANZOOR Dhaka Atelier.',
+      ? 'Explore every piece in our curated Dhaka collection—crafted in small batches from heirloom materials with complimentary lifetime care.'
+      : activeCategory?.description || 'Explore curated luxury creations rooted in Gulshan, Dhaka by MANZOOR.',
     canonicalPath: `/product/${normalized}`,
   });
 
@@ -106,7 +106,7 @@ export function CategoryPage({ categorySlug }: { categorySlug: string }) {
       <div className="border-b border-[#24483d] pb-8">
         <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">
           {isAll
-            ? 'Complete MANZOOR House'
+            ? 'Complete MANZOOR Collection'
             : activeCategory
               ? `Collection ${activeCategory.number} · ${activeCategory.note}`
               : 'Category Archive'}
@@ -116,10 +116,10 @@ export function CategoryPage({ categorySlug }: { categorySlug: string }) {
         </h1>
         <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-[#c5c3b6]">
           {isAll
-            ? 'Explore every piece in our curated Dhaka collection—crafted in small batches from heirloom materials with complimentary lifetime atelier care.'
+            ? 'Explore every piece in our curated Dhaka collection—crafted in small batches from heirloom materials with complimentary lifetime care.'
             : activeCategory
               ? activeCategory.description
-              : `No published collection matches "${normalized}". Choose one of our signature houses below.`}
+              : `No published collection matches "${normalized}". Choose one of our signature collections below.`}
         </p>
 
         {/* Clickable Category Filter Pills */}

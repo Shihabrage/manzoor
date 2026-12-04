@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   DEFAULT_BRAND_CONTENT,
+  formatDisplayPrice,
   getBrandContent,
   getCategories,
   getProducts,
   type BrandContent,
   type Category,
+  type CurrencyCode,
   type Product,
 } from './store-api';
 
@@ -28,6 +30,9 @@ type StoreContextValue = {
   products: Product[];
   loading: boolean;
   refreshCatalog: () => Promise<void>;
+  currency: CurrencyCode;
+  setCurrency: (next: CurrencyCode) => void;
+  formatPrice: (bdtAmount: number) => string;
   cart: CartItem[];
   cartCount: number;
   cartSubtotal: number;
@@ -50,6 +55,7 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 
 const CART_KEY = 'manzoor_cart_v1';
 const WISHLIST_KEY = 'manzoor_wishlist_v1';
+const CURRENCY_KEY = 'manzoor_currency_v1';
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -66,6 +72,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [currency, setCurrencyState] = useState<CurrencyCode>(() => {
+    try {
+      const saved = localStorage.getItem(CURRENCY_KEY);
+      if (saved === 'USD' || saved === 'GBP' || saved === 'BDT') return saved;
+    } catch {
+      // ignore
+    }
+    return 'BDT';
+  });
 
   const [cart, setCart] = useState<CartItem[]>(() => readJsonStorage<CartItem[]>(CART_KEY, []));
   const [wishlist, setWishlist] = useState<string[]>(() => readJsonStorage<string[]>(WISHLIST_KEY, []));
@@ -76,6 +91,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
+
+  const setCurrency = useCallback((next: CurrencyCode) => {
+    setCurrencyState(next);
+    try {
+      localStorage.setItem(CURRENCY_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const formatPrice = useCallback((bdtAmount: number) => formatDisplayPrice(bdtAmount, currency), [currency]);
 
   useEffect(() => {
     if (!toast) return;
@@ -146,7 +172,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const addToCart = useCallback(
     (product: Product, quantity = 1, openDrawer = false) => {
       if (product.stock <= 0) {
-        showToast(`${product.name} is currently out of stock.`);
+        showToast(`${product.name} is currently reserved.`);
         return;
       }
       setCart((prev) => {
@@ -229,6 +255,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     products,
     loading,
     refreshCatalog,
+    currency,
+    setCurrency,
+    formatPrice,
     cart,
     cartCount,
     cartSubtotal,

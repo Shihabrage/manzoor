@@ -8,10 +8,10 @@ import { useStore } from '@/lib/store-context';
 export function HomePage() {
   const { navigate, brand, categories, products, loading } = useStore();
   usePageMeta({
-    title: 'MANZOOR — Luxury Handbags, Jewelry & Jamdani Silk · Dhaka Atelier',
+    title: 'MANZOOR — Luxury Handbags, Jewelry & Jamdani Silk · Gulshan, Dhaka',
     description:
       brand.hero_description ||
-      'MANZOOR — Dhaka luxury house crafting heirloom calfskin handbags, 18k gold vermeil jewelry, and Narayanganj Jamdani silk scarves.',
+      'MANZOOR — Luxury house rooted in Gulshan, Dhaka crafting heirloom calfskin handbags, 18k gold vermeil jewelry, and Narayanganj Jamdani silk scarves.',
     canonicalPath: '/',
   });
   const [inquiry, setInquiry] = useState<ContactInquiry>({
@@ -95,7 +95,7 @@ export function HomePage() {
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck size={15} className="shrink-0 text-[#d0ae68]" />
-              <span>Complimentary Lifetime Atelier Care</span>
+              <span>Complimentary Lifetime Care</span>
             </div>
             <div className="flex items-center gap-2">
               <Sparkles size={15} className="shrink-0 text-[#d0ae68]" />
@@ -134,13 +134,13 @@ export function HomePage() {
             </div>
           </div>
           <span className="absolute -bottom-4 -left-2 bg-[#0a3329] px-3 py-2 text-[8px] uppercase tracking-[.17em] text-[#e1d7c3] sm:-left-5 sm:px-4 sm:text-[9px]">
-            MANZOOR · Dhaka
+            MANZOOR · Gulshan, Dhaka
           </span>
         </a>
       </section>
 
       {/* Categories Section — Every Card Clickable to /product/{category} */}
-      <section id="collection" className="scroll-mt-20 border-y border-[#315348] bg-[#0a3329]">
+      <section id="collection" className="scroll-mt-24 border-y border-[#315348] bg-[#0a3329]">
         <div className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 sm:py-20 lg:px-12">
           <div className="mb-9 flex flex-col gap-4 sm:mb-12 sm:flex-row sm:items-end sm:justify-between">
             <div>
@@ -207,7 +207,7 @@ export function HomePage() {
       <section id="featured" className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 sm:py-20 lg:px-12" aria-labelledby="featured-heading">
         <div className="mb-9 flex flex-col gap-4 sm:mb-12 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Selected by our Dhaka atelier</p>
+            <p className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Curated in Gulshan, Dhaka</p>
             <h2 id="featured-heading" className="serif text-[40px] leading-none tracking-[-.03em] sm:text-[54px]">
               Featured pieces
             </h2>
@@ -250,7 +250,7 @@ export function HomePage() {
       </section>
 
       {/* Brand Story Section */}
-      <section id="story" className="scroll-mt-20 bg-[#031c17] text-[#f4f0e7]">
+      <section id="story" className="scroll-mt-24 bg-[#031c17] text-[#f4f0e7]">
         <div className="mx-auto grid max-w-[1440px] gap-9 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-[.85fr_1.15fr] lg:items-center lg:gap-20 lg:px-12">
           <div className="relative aspect-[4/5] overflow-hidden bg-[#0d392f]">
             <img
@@ -284,30 +284,30 @@ export function HomePage() {
               <div>
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Enduring Value</p>
                 <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
-                  Small-batch Dhaka atelier pricing reflecting permanent craft and enduring value.
+                  Small-batch Gulshan studio pricing reflecting permanent craft and enduring value.
                 </p>
               </div>
               <div>
                 <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d3b46e]">Lifetime Care</p>
                 <p className="mt-1.5 leading-relaxed text-[#b8b8ac]">
-                  Complimentary atelier conditioning, finish polishing &amp; archival keepsake presentation.
+                  Complimentary leather conditioning, finish polishing &amp; archival keepsake presentation.
                 </p>
               </div>
             </div>
             <div className="mt-8 flex flex-wrap gap-6">
               <a
-                href="/atelier"
-                onClick={(e) => go(e, '/atelier')}
+                href="/craft"
+                onClick={(e) => go(e, '/craft')}
                 className="inline-flex items-center gap-3 border-b border-[#d3b46e] pb-2 text-[10px] uppercase tracking-[.16em] text-[#f1e7d2] transition hover:gap-5"
               >
-                Discover Savoir-Faire <ArrowRight size={14} strokeWidth={1.5} />
+                Explore Our Craft <ArrowRight size={14} strokeWidth={1.5} />
               </a>
               <a
                 href="/care"
                 onClick={(e) => go(e, '/care')}
                 className="inline-flex items-center gap-3 border-b border-[#426052] pb-2 text-[10px] uppercase tracking-[.16em] text-[#c8c8bc] transition hover:border-[#d3b46e] hover:text-[#f1e7d2]"
               >
-                Lifetime Atelier Care
+                Lifetime Care Guide
               </a>
             </div>
           </div>
@@ -315,23 +315,24 @@ export function HomePage() {
       </section>
 
       {/* Contact Section */}
-      <section id="contact" className="scroll-mt-20 border-t border-[#315348] bg-[#0a3329]">
+      <section id="contact" className="scroll-mt-24 border-t border-[#315348] bg-[#0a3329]">
         <div className="mx-auto grid max-w-[1440px] gap-9 px-5 py-14 sm:px-8 sm:py-16 lg:grid-cols-[.8fr_1.2fr] lg:gap-16 lg:px-12">
           <div className="lg:py-4">
-            <p className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Atelier Concierge</p>
+            <p className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Client Care · Gulshan, Dhaka</p>
             <h2 className="serif max-w-[580px] text-[36px] leading-[1.05] tracking-[-.03em] sm:text-[49px]">
               {brand.contact_heading}
             </h2>
             <p className="mt-4 max-w-md text-[13px] leading-[1.9] text-[#c8c8bc]">{brand.contact_description}</p>
             <div className="mt-6 space-y-2.5 text-[12px] text-[#efe3c9]">
-              {brand.contact_phone && (
-                <p>
-                  <span className="text-[#9ea79d]">Atelier Concierge: </span>
-                  <a href={`tel:${brand.contact_phone}`} className="border-b border-[#c7a361] pb-0.5">
-                    {brand.contact_phone}
-                  </a>
-                </p>
-              )}
+              <p>
+                <span className="text-[#9ea79d]">WhatsApp / Phone: </span>
+                <a
+                  href={`tel:${brand.whatsapp_number || '+8801534643289'}`}
+                  className="border-b border-[#c7a361] pb-0.5"
+                >
+                  {brand.whatsapp_number || '+8801534643289'}
+                </a>
+              </p>
               {brand.contact_email && (
                 <p>
                   <span className="text-[#9ea79d]">Email: </span>
@@ -340,7 +341,7 @@ export function HomePage() {
                   </a>
                 </p>
               )}
-              {brand.studio_address && <p className="text-[#c5c3b6]">{brand.studio_address}</p>}
+              <p className="text-[#c5c3b6]">{brand.studio_address || 'Gulshan, Dhaka 1212, Bangladesh'}</p>
               {brand.facebook_url && (
                 <p className="pt-1">
                   <span className="text-[#9ea79d]">Facebook: </span>

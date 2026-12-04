@@ -5,7 +5,8 @@ import { useStore } from '@/lib/store-context';
 
 export function Footer() {
   const { navigate, brand, categories } = useStore();
-  const whatsappHref = formatWhatsAppUrl(brand.whatsapp_number || brand.contact_phone);
+  const whatsappNumber = brand.whatsapp_number || '+8801534643289';
+  const whatsappHref = formatWhatsAppUrl(whatsappNumber);
 
   function go(event: MouseEvent<HTMLAnchorElement>, to: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -23,7 +24,7 @@ export function Footer() {
           <p className="mt-4 max-w-xs text-[12px] leading-relaxed text-[#c5c3b6]">
             {brand.bangla_tagline || 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য'}
           </p>
-          <p className="mt-2 text-[11px] text-[#9ea79d]">{brand.studio_address}</p>
+          <p className="mt-2 text-[11px] text-[#9ea79d]">{brand.studio_address || 'Gulshan, Dhaka 1212, Bangladesh'}</p>
         </div>
 
         <div>
@@ -49,21 +50,26 @@ export function Footer() {
         </div>
 
         <div>
-          <h3 className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Maison &amp; Care</h3>
+          <h3 className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">House &amp; Care</h3>
           <ul className="space-y-2 text-[12px] text-[#c5c3b6]">
             <li>
-              <a href="/atelier" onClick={(e) => go(e, '/atelier')} className="transition hover:text-[#e3c88f]">
-                The Dhaka Atelier
+              <a href="/craft" onClick={(e) => go(e, '/craft')} className="transition hover:text-[#e3c88f]">
+                Our Craft
               </a>
             </li>
             <li>
               <a href="/care" onClick={(e) => go(e, '/care')} className="transition hover:text-[#e3c88f]">
-                Lifetime Atelier Care
+                Lifetime Care
               </a>
             </li>
             <li>
               <a href="/shipping-returns" onClick={(e) => go(e, '/shipping-returns')} className="transition hover:text-[#e3c88f]">
                 Delivery &amp; Exchange
+              </a>
+            </li>
+            <li>
+              <a href="/track-order" onClick={(e) => go(e, '/track-order')} className="transition hover:text-[#e3c88f]">
+                Track Your Order
               </a>
             </li>
             <li>
@@ -75,16 +81,14 @@ export function Footer() {
         </div>
 
         <div>
-          <h3 className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Atelier Concierge</h3>
+          <h3 className="mono mb-3 text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">Client Care</h3>
           <div className="space-y-2 text-[12px] text-[#c5c3b6]">
-            {brand.contact_phone && (
-              <p>
-                Concierge:{' '}
-                <a href={`tel:${brand.contact_phone}`} className="text-[#f1e7d2] underline decoration-[#c7a361]/60 underline-offset-4 hover:text-[#e3c88f]">
-                  {brand.contact_phone}
-                </a>
-              </p>
-            )}
+            <p>
+              WhatsApp / Call:{' '}
+              <a href={`tel:${whatsappNumber}`} className="text-[#f1e7d2] underline decoration-[#c7a361]/60 underline-offset-4 hover:text-[#e3c88f]">
+                {whatsappNumber}
+              </a>
+            </p>
             {brand.contact_email && (
               <p>
                 Email:{' '}
@@ -104,11 +108,6 @@ export function Footer() {
                   WhatsApp
                 </a>
               )}
-              {brand.instagram_url && (
-                <a href={brand.instagram_url} target="_blank" rel="noreferrer" className="text-[#d0ae68] hover:text-[#f1e7d2]">
-                  Instagram
-                </a>
-              )}
               {brand.facebook_url && (
                 <a href={brand.facebook_url} target="_blank" rel="noreferrer" className="text-[#d0ae68] hover:text-[#f1e7d2]">
                   Facebook
@@ -120,7 +119,7 @@ export function Footer() {
       </div>
 
       <div className="border-t border-[#18382f] px-5 py-4 text-center text-[9px] uppercase tracking-[.16em] text-[#9ea79d]">
-        © {new Date().getFullYear()} MANZOOR · Crafted in Dhaka, Bangladesh · Quietly Yours
+        © {new Date().getFullYear()} MANZOOR · Rooted in Gulshan, Dhaka · Quietly Yours
       </div>
     </footer>
   );

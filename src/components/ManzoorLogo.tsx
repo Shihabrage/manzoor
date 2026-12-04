@@ -52,7 +52,7 @@ export function ManzoorLogo({ compact = false }: { compact?: boolean }) {
         </span>
         {!compact && (
           <span className="mt-1 text-[8px] font-medium uppercase tracking-[.32em] text-[#d0ae68]">
-            Dhaka Atelier
+            Gulshan · Dhaka
           </span>
         )}
       </span>

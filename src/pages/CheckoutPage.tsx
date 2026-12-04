@@ -1,7 +1,14 @@
-import { ArrowLeft, CheckCircle2, Copy, CreditCard, Globe, Mail, Send, ShieldCheck, Truck } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CheckCircle2, Copy, CreditCard, Gift, Globe, Mail, Send, ShieldCheck, Truck } from 'lucide-react';
 import { useState, type FormEvent, type MouseEvent } from 'react';
 import { usePageMeta } from '@/lib/seo';
-import { createOrder, formatBDT, resolveMediaUrl, sendCustomerMessage, type OrderRecord } from '@/lib/store-api';
+import {
+  createOrder,
+  formatBDT,
+  formatWhatsAppUrl,
+  resolveMediaUrl,
+  sendCustomerMessage,
+  type OrderRecord,
+} from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function CheckoutPage() {
@@ -18,6 +25,8 @@ export function CheckoutPage() {
   const [country, setCountry] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
   const [orderNote, setOrderNote] = useState('');
+  const [giftNoteEnabled, setGiftNoteEnabled] = useState(false);
+  const [giftMessage, setGiftMessage] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cod' | 'bkash' | 'international'>('cod');
   const [bkashSender, setBkashSender] = useState('');
   const [bkashTrxId, setBkashTrxId] = useState('');
@@ -114,6 +123,15 @@ export function CheckoutPage() {
     setSubmitting(true);
     setError('');
     try {
+      const combinedNote = [
+        orderNote.trim(),
+        giftNoteEnabled
+          ? `[COMPLIMENTARY GIFT WRAP${giftMessage.trim() ? `: "${giftMessage.trim()}"` : ' · Blank Gift Card'}]`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
       const order = await createOrder({
         customer_name: customerName,
         customer_phone: customerPhone,
@@ -121,7 +139,7 @@ export function CheckoutPage() {
         delivery_zone: deliveryZone,
         country: deliveryZone === 'international' ? country : 'Bangladesh',
         shipping_address: shippingAddress,
-        order_note: orderNote || undefined,
+        order_note: combinedNote || undefined,
         payment_method: paymentMethod,
         bkash_sender: paymentMethod === 'bkash' ? bkashSender : undefined,
         bkash_trx_id: paymentMethod === 'bkash' ? bkashTrxId : undefined,
@@ -140,6 +158,18 @@ export function CheckoutPage() {
   }
 
   if (confirmedOrder) {
+    const waItems = confirmedOrder.items
+      .map((it) => `• ${it.product_name} × ${it.quantity} (${formatBDT(it.line_total)})`)
+      .join('\n');
+    const waOrderMessage = [
+      `Assalamu Alaikum MANZOOR, I just placed order ${confirmedOrder.order_number}.`,
+      `Name: ${confirmedOrder.customer_name}`,
+      `Phone: ${confirmedOrder.customer_phone}`,
+      `Items:\n${waItems}`,
+      `Total: ${formatBDT(confirmedOrder.total)} (${confirmedOrder.payment_method.toUpperCase()})`,
+    ].join('\n');
+    const whatsappConfirmUrl = formatWhatsAppUrl(brand.whatsapp_number || '+8801534643289', waOrderMessage);
+
     return (
       <div className="mx-auto max-w-2xl px-5 py-14 sm:px-8">
         <div className="border border-[#d3b46e]/70 bg-[#082f26] p-7 sm:p-10">
@@ -149,11 +179,11 @@ export function CheckoutPage() {
           </div>
           <h1 className="serif mt-3 text-4xl sm:text-5xl">Thank you, {confirmedOrder.customer_name}.</h1>
           <p className="mt-3 text-sm leading-relaxed text-[#c5c3b6]">
-            Your order <strong className="text-[#f3eddf]">{confirmedOrder.order_number}</strong> has been received by our Dhaka atelier.
+            Your order <strong className="text-[#f3eddf]">{confirmedOrder.order_number}</strong> has been received by our Gulshan studio.
             {confirmedOrder.payment_method === 'bkash'
               ? ` Our team is verifying your bKash TrxID (${confirmedOrder.bkash_trx_id}) and will confirm shortly.`
               : confirmedOrder.payment_method === 'international'
-                ? ' A bank account request has been sent to our admin team. We will send our bank account details to your WhatsApp or Email shortly so you can complete your transfer.'
+                ? ' A bank account request has been sent to our team. We will send our bank account details to your WhatsApp or Email shortly so you can complete your transfer.'
                 : ' Please keep the exact amount ready for Cash on Delivery.'}
           </p>
 
@@ -204,19 +234,29 @@ export function CheckoutPage() {
           </div>
 
           <div className="mt-8 flex flex-wrap gap-3">
+            {whatsappConfirmUrl && (
+              <a
+                href={whatsappConfirmUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-2 border border-[#d3b46e] bg-[#d3b46e] px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#031c17] transition hover:bg-[#e2c47f]"
+              >
+                Confirm via WhatsApp <ArrowUpRight size={14} />
+              </a>
+            )}
+            <a
+              href="/track-order"
+              onClick={(e) => go(e, '/track-order')}
+              className="border border-[#d3b46e]/60 px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#e3c88f] hover:border-[#d3b46e]"
+            >
+              Track Order
+            </a>
             <a
               href="/product/all"
               onClick={(e) => go(e, '/product/all')}
-              className="border border-[#d3b46e] bg-[#d3b46e] px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#031c17]"
-            >
-              Continue Shopping
-            </a>
-            <a
-              href="/"
-              onClick={(e) => go(e, '/')}
               className="border border-[#315348] px-5 py-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#f1e7d2] hover:border-[#d3b46e]"
             >
-              Back to Home
+              Continue Shopping
             </a>
           </div>
         </div>
@@ -330,16 +370,40 @@ export function CheckoutPage() {
                 />
               </label>
               <label className="text-[10px] uppercase tracking-[.14em] text-[#d0cbbb] sm:col-span-2">
-                Order Note (optional)
+                Delivery Note (optional)
                 <input
                   type="text"
                   maxLength={300}
                   value={orderNote}
                   onChange={(e) => setOrderNote(e.target.value)}
-                  placeholder="Gift wrap note or preferred delivery time"
+                  placeholder="Preferred delivery window or gate instructions"
                   className="mt-2 w-full border border-[#315348] bg-[#041f19] px-3 py-2.5 text-xs normal-case text-[#f3eddf] outline-none focus:border-[#d3b46e]"
                 />
               </label>
+
+              {/* Complimentary Luxury Gift Note Toggle */}
+              <div className="border border-[#2b5245] bg-[#05231c] p-4 sm:col-span-2">
+                <label className="flex cursor-pointer items-center gap-3 text-xs text-[#f3eddf]">
+                  <input
+                    type="checkbox"
+                    checked={giftNoteEnabled}
+                    onChange={(e) => setGiftNoteEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#d3b46e]"
+                  />
+                  <Gift size={15} className="shrink-0 text-[#d0ae68]" />
+                  <span>Include complimentary keepsake ribbon &amp; handwritten MANZOOR gift card</span>
+                </label>
+                {giftNoteEnabled && (
+                  <textarea
+                    rows={2}
+                    maxLength={220}
+                    value={giftMessage}
+                    onChange={(e) => setGiftMessage(e.target.value)}
+                    placeholder="Write your personal message to be handwritten on our archival card..."
+                    className="mt-3 w-full border border-[#315348] bg-[#041f19] px-3 py-2 text-xs text-[#f3eddf] outline-none focus:border-[#d3b46e]"
+                  />
+                )}
+              </div>
             </div>
           </div>
 

@@ -1,4 +1,18 @@
-import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Heart, Minus, Plus, ShieldCheck, ShoppingBag, Sparkles, Truck } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Heart,
+  Minus,
+  Plus,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Truck,
+  X,
+  ZoomIn,
+} from 'lucide-react';
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
 import { usePageMeta } from '@/lib/seo';
@@ -13,11 +27,12 @@ import {
 import { useStore } from '@/lib/store-context';
 
 export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug: string; productSlug: string }) {
-  const { navigate, brand, addToCart, toggleWishlist, isWishlisted } = useStore();
+  const { navigate, brand, currency, formatPrice, addToCart, toggleWishlist, isWishlisted } = useStore();
   const [data, setData] = useState<ProductDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeImage, setActiveImage] = useState('');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [qty, setQty] = useState(1);
 
   const requestedCategory = categorySlug.trim().toLowerCase();
@@ -28,6 +43,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
     setError('');
     setData(null);
     setQty(1);
+    setLightboxOpen(false);
 
     const enforceCategory = requestedCategory && requestedCategory !== 'all' ? requestedCategory : undefined;
 
@@ -65,6 +81,15 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
       active = false;
     };
   }, [requestedCategory, productSlug]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxOpen]);
 
   const productJsonLd = useMemo(() => {
     if (!data?.product) return null;
@@ -110,10 +135,10 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
   }, [data]);
 
   usePageMeta({
-    title: data?.product ? `${data.product.name} — ${formatBDT(data.product.price)} | MANZOOR` : 'MANZOOR Dhaka Atelier',
+    title: data?.product ? `${data.product.name} — ${formatBDT(data.product.price)} | MANZOOR` : 'MANZOOR Gulshan, Dhaka',
     description:
       data?.product?.description?.slice(0, 165) ||
-      'Heirloom handcrafted luxury creations from MANZOOR Dhaka Atelier.',
+      'Heirloom handcrafted luxury creations rooted in Gulshan, Dhaka by MANZOOR.',
     canonicalPath: data?.product
       ? `/product/${data.product.category_slug}/${data.product.slug}`
       : `/product/${requestedCategory}/${productSlug}`,
@@ -179,14 +204,15 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
     ? 'Currently Reserved'
     : isLimited
       ? `Limited Edition · Only ${product.stock} Remaining`
-      : 'Available in Dhaka Atelier';
+      : 'Available in Gulshan Studio';
   const privateViewingUrl = formatWhatsAppUrl(
-    brand.whatsapp_number || brand.contact_phone,
-    `Assalamu Alaikum MANZOOR Atelier, I would like to arrange a private viewing (Banani studio or live WhatsApp video) for ${product.name} (${formatBDT(product.price)}).`,
+    brand.whatsapp_number || '+8801534643289',
+    `Assalamu Alaikum MANZOOR, I would like to arrange a private viewing (Gulshan studio or live WhatsApp video) for ${product.name} (${formatBDT(product.price)}).`,
   );
   const relatedProducts = data.related_products.filter(
     (rel) => rel.category_slug.trim().toLowerCase() === product.category_slug.trim().toLowerCase() && rel.slug !== product.slug,
   );
+  const displayedImage = resolveMediaUrl(activeImage || product.image);
 
   return (
     <div className="mx-auto max-w-[1440px] px-5 py-8 sm:px-8 sm:py-12 lg:px-12">
@@ -209,17 +235,25 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
       {/* Main Product Grid */}
       <div className="grid gap-10 lg:grid-cols-[1.02fr_.98fr] lg:gap-14">
-        {/* Gallery */}
+        {/* Gallery with Fullscreen Zoom Lightbox */}
         <div>
-          <div className="relative aspect-[3/4] overflow-hidden border border-[#24483d] bg-[#0b352b]">
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(true)}
+            aria-label={`Inspect ${product.name} full screen`}
+            className="group relative block aspect-[3/4] w-full overflow-hidden border border-[#24483d] bg-[#0b352b] text-left"
+          >
             <img
-              src={resolveMediaUrl(activeImage || product.image)}
+              src={displayedImage}
               alt={product.image_alt || product.name}
               width={860}
               height={1146}
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover transition duration-700 group-hover:scale-[1.03]"
             />
-          </div>
+            <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 border border-[#d3b46e]/50 bg-[#031c17]/80 px-3 py-1.5 text-[9px] uppercase tracking-[.16em] text-[#e3c88f] backdrop-blur-sm transition group-hover:border-[#d3b46e]">
+              <ZoomIn size={13} /> Inspect Detail
+            </span>
+          </button>
 
           {gallery.length > 1 && (
             <div className="mt-4 flex gap-3 overflow-x-auto">
@@ -264,9 +298,12 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
           {product.subtitle && <p className="mt-2 text-sm text-[#c8c8bc]">{product.subtitle}</p>}
 
           <div className="mt-5 flex flex-wrap items-baseline gap-3 border-y border-[#24483d] py-4">
-            <span className="text-2xl font-semibold text-[#f3eddf]">{formatBDT(product.price)}</span>
+            <span className="text-2xl font-semibold text-[#f3eddf]">{formatPrice(product.price)}</span>
+            {currency !== 'BDT' && (
+              <span className="text-xs text-[#9ea79d]">({formatBDT(product.price)} billed)</span>
+            )}
             <span className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">
-              Atelier Direct · Heirloom Value
+              Studio Direct · Heirloom Value
             </span>
             <span
               className={`ml-auto inline-flex items-center gap-1 text-[10px] uppercase tracking-[.14em] ${
@@ -295,9 +332,9 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
               </div>
             )}
             <div className="border-t border-[#24483d] pt-3 sm:col-span-2">
-              <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Lifetime Atelier Care</dt>
+              <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Lifetime Care</dt>
               <dd className="mt-1 leading-relaxed text-[#d0cbbb]">
-                Every MANZOOR piece is crafted for permanence and arrives in archival presentation packaging with complimentary lifetime conditioning, hardware or finish care, and preservation guidance from our Dhaka atelier.
+                Every MANZOOR piece is crafted for permanence and arrives in archival presentation packaging with complimentary lifetime conditioning, hardware or finish care, and preservation guidance from our Gulshan studio.
               </dd>
             </div>
           </dl>
@@ -370,7 +407,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
               rel="noreferrer"
               className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 border border-[#315348] bg-[#041f19] text-[10px] font-medium uppercase tracking-[.16em] text-[#d0cbbb] transition hover:border-[#d3b46e] hover:text-[#e3c88f]"
             >
-              Book a Private Viewing · Banani Studio or Live Video
+              Book a Private Viewing · Gulshan Studio or Live Video
               <ArrowUpRight size={13} />
             </a>
           )}
@@ -380,7 +417,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
             <div className="flex items-start gap-2.5">
               <Sparkles size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
               <span>
-                <strong className="text-[#f3eddf]">Complimentary Lifetime Atelier Care</strong> &amp; archival dust bag / keepsake presentation.{' '}
+                <strong className="text-[#f3eddf]">Complimentary Lifetime Care</strong> &amp; archival dust bag / keepsake presentation.{' '}
                 <a href="/care" onClick={(e) => go(e, '/care')} className="text-[#d0ae68] underline hover:text-white">
                   Care guide
                 </a>
@@ -406,6 +443,32 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
           </div>
         </div>
       </div>
+
+      {/* Fullscreen Image Lightbox */}
+      {lightboxOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${product.name} zoom view`}
+          onClick={() => setLightboxOpen(false)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(false)}
+            aria-label="Close zoom view"
+            className="fixed right-5 top-5 grid h-11 w-11 place-items-center rounded-full border border-[#d3b46e]/60 bg-[#031c17] text-[#e3c88f] hover:border-[#d3b46e]"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={displayedImage}
+            alt={product.image_alt || product.name}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[92vw] border border-[#d3b46e]/40 object-contain shadow-2xl"
+          />
+        </div>
+      )}
 
       {/* Same-Category Related Products Section */}
       {relatedProducts.length > 0 && (

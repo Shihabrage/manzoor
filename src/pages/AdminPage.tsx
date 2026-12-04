@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   BarChart3,
+  Bell,
   FolderTree,
   Inbox,
   LogOut,
@@ -21,16 +22,19 @@ import {
   deleteAdminCategory,
   deleteAdminProduct,
   formatBDT,
+  formatWhatsAppUrl,
   getAdminBrand,
   getAdminCategories,
   getAdminInquiries,
   getAdminMessageThreads,
+  getAdminNotificationStatus,
   getAdminOrders,
   getAdminProducts,
   getAdminStats,
   getAdminThreadMessages,
   resolveMediaUrl,
   sendAdminReply,
+  sendAdminTestNotification,
   updateAdminBrand,
   updateAdminCategory,
   updateAdminInquiry,
@@ -39,6 +43,7 @@ import {
   verifyAdminToken,
   type AdminChatThread,
   type AdminInquiryRecord,
+  type AdminNotificationStatus,
   type AdminStats,
   type BrandContent,
   type Category,
@@ -77,9 +82,13 @@ export function AdminPage() {
   const [replyDraft, setReplyDraft] = useState('');
   const [inquiries, setInquiries] = useState<AdminInquiryRecord[]>([]);
   const [brandForm, setBrandForm] = useState<BrandContent>(brand);
+  const [notifStatus, setNotifStatus] = useState<AdminNotificationStatus | null>(null);
+  const [testingNotif, setTestingNotif] = useState(false);
+  const [newOrderAlert, setNewOrderAlert] = useState<OrderRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
+  const knownOrderIdsRef = useRef<Set<number> | null>(null);
   const productFormRef = useRef<HTMLFormElement | null>(null);
   const categoryFormRef = useRef<HTMLFormElement | null>(null);
 
@@ -126,7 +135,7 @@ export function AdminPage() {
   const loadAll = useCallback(async (adminToken: string) => {
     setBusy(true);
     try {
-      const [st, ord, prod, cat, thr, inq, adminBrand] = await Promise.all([
+      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus] = await Promise.all([
         getAdminStats(adminToken),
         getAdminOrders(adminToken),
         getAdminProducts(adminToken),
@@ -134,14 +143,21 @@ export function AdminPage() {
         getAdminMessageThreads(adminToken),
         getAdminInquiries(adminToken),
         getAdminBrand(adminToken),
+        getAdminNotificationStatus(adminToken).catch(() => null),
       ]);
       setStats(st);
       setOrders(ord);
+      if (knownOrderIdsRef.current === null) {
+        knownOrderIdsRef.current = new Set(ord.map((o) => o.id));
+      } else {
+        for (const o of ord) knownOrderIdsRef.current.add(o.id);
+      }
       setProducts(prod);
       setCategories(cat);
       setThreads(thr);
       setInquiries(inq);
       setBrandForm(adminBrand);
+      if (nStatus) setNotifStatus(nStatus);
       setAuthReady(true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Admin authentication failed.');
@@ -158,6 +174,37 @@ export function AdminPage() {
       void loadAll(token);
     }
   }, [token, loadAll]);
+
+  // Live 15-second order polling so admin gets instant new-order alerts in dashboard + browser notification
+  useEffect(() => {
+    if (!authReady || !token) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const [freshOrders, freshStats] = await Promise.all([
+          getAdminOrders(token),
+          getAdminStats(token),
+        ]);
+        setOrders(freshOrders);
+        setStats(freshStats);
+        if (knownOrderIdsRef.current) {
+          const brandNew = freshOrders.find((o) => !knownOrderIdsRef.current?.has(o.id));
+          if (brandNew) {
+            for (const o of freshOrders) knownOrderIdsRef.current.add(o.id);
+            setNewOrderAlert(brandNew);
+            showToast(`New order ${brandNew.order_number} from ${brandNew.customer_name}!`);
+            if ('Notification' in window && Notification.permission === 'granted') {
+              new Notification(`New MANZOOR Order: ${brandNew.order_number}`, {
+                body: `${brandNew.customer_name} · ${formatBDT(brandNew.total)} (${brandNew.payment_method.toUpperCase()})`,
+              });
+            }
+          }
+        }
+      } catch {
+        // silent background poll retry
+      }
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [authReady, token, showToast]);
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
@@ -398,7 +445,7 @@ export function AdminPage() {
           >
             <ArrowLeft size={13} /> Back to Storefront
           </button>
-          <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">MANZOOR Atelier</p>
+          <p className="mono text-[9px] uppercase tracking-[.2em] text-[#d0ae68]">MANZOOR · Gulshan, Dhaka</p>
           <h1 className="serif mt-1 text-4xl">Admin Panel</h1>
           <p className="mt-2 text-xs text-[#b8b8ac]">
             Enter your Admin Access Token to manage products, categories, orders, sales statistics, messages, and store content.
@@ -460,6 +507,18 @@ export function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {'Notification' in window && Notification.permission !== 'granted' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const perm = await Notification.requestPermission();
+                  if (perm === 'granted') showToast('Browser live order alerts enabled');
+                }}
+                className="inline-flex items-center gap-1.5 border border-[#d3b46e]/60 bg-[#0b382e] px-3 py-1.5 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] hover:border-[#d3b46e]"
+              >
+                <Bell size={12} /> Enable Alerts
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void loadAll(token)}
@@ -510,6 +569,48 @@ export function AdminPage() {
             );
           })}
         </div>
+
+        {newOrderAlert && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-[#d3b46e] bg-[#0b382e] px-4 py-3 text-xs text-[#f3eddf]">
+            <div className="flex items-center gap-2.5">
+              <Bell size={15} className="shrink-0 text-[#e3c88f]" />
+              <span>
+                <strong className="text-[#e3c88f]">New Order Received:</strong> {newOrderAlert.order_number} ·{' '}
+                {newOrderAlert.customer_name} ({formatBDT(newOrderAlert.total)})
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('orders');
+                  setNewOrderAlert(null);
+                }}
+                className="border border-[#d3b46e] bg-[#d3b46e] px-3 py-1 text-[10px] font-semibold uppercase tracking-[.14em] text-[#031c17]"
+              >
+                View Order
+              </button>
+              <a
+                href={formatWhatsAppUrl(
+                  notifStatus?.admin_whatsapp || '+8801534643289',
+                  `NEW MANZOOR ORDER: ${newOrderAlert.order_number}\nClient: ${newOrderAlert.customer_name} (${newOrderAlert.customer_phone})\nTotal: ${formatBDT(newOrderAlert.total)}`,
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="border border-[#d3b46e]/60 px-3 py-1 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] hover:border-[#d3b46e]"
+              >
+                Open WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() => setNewOrderAlert(null)}
+                className="px-2 py-1 text-[10px] uppercase text-[#c8c8bc] hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         {notice && (
           <div className="mb-5 flex items-center justify-between border border-[#a84a42] bg-[#3b1c1c] px-4 py-2.5 text-xs text-[#f5d0cb]">
@@ -664,7 +765,7 @@ export function AdminPage() {
                               href={`mailto:${order.customer_email}?subject=${encodeURIComponent(
                                 `MANZOOR Bank Account Details — Order ${order.order_number}`,
                               )}&body=${encodeURIComponent(
-                                `Dear ${order.customer_name},\n\nThank you for your MANZOOR order ${order.order_number} (Total: ${formatBDT(order.total)}).\n\nHere are our bank account details for your international transfer:\n\n${brandForm.international_payment_info || ''}\n\nWarm regards,\nMANZOOR Atelier, Dhaka`,
+                                `Dear ${order.customer_name},\n\nThank you for your MANZOOR order ${order.order_number} (Total: ${formatBDT(order.total)}).\n\nHere are our bank account details for your international transfer:\n\n${brandForm.international_payment_info || ''}\n\nWarm regards,\nMANZOOR, Gulshan, Dhaka`,
                               )}`}
                               className="border border-[#d3b46e]/70 bg-[#0d352a] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.12em] text-[#e3c88f] hover:bg-[#164a3c]"
                             >
@@ -887,8 +988,8 @@ export function AdminPage() {
                   />
                 </label>
                 <label className="block sm:col-span-2">
-                  Atelier Price (BDT ৳) *{' '}
-                  <span className="text-[10px] text-[#9ea79d]">(Luxury atelier price)</span>
+                  Price (BDT ৳) *{' '}
+                  <span className="text-[10px] text-[#9ea79d]">(Single transparent price)</span>
                   <input
                     required
                     type="number"
@@ -1382,23 +1483,13 @@ export function AdminPage() {
                   className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
                 />
               </label>
-              <label className="block">
+              <label className="block sm:col-span-2">
                 Facebook Page URL
                 <input
                   type="url"
                   value={brandForm.facebook_url}
                   onChange={(e) => setBrandForm({ ...brandForm, facebook_url: e.target.value })}
                   placeholder="https://www.facebook.com/manzoorbdltd/"
-                  className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
-                />
-              </label>
-              <label className="block">
-                Instagram URL
-                <input
-                  type="url"
-                  value={brandForm.instagram_url}
-                  onChange={(e) => setBrandForm({ ...brandForm, instagram_url: e.target.value })}
-                  placeholder="https://instagram.com/manzoor.dhaka"
                   className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2"
                 />
               </label>
@@ -1428,6 +1519,66 @@ export function AdminPage() {
             >
               Save All Store Settings
             </button>
+
+            {/* Instant WhatsApp Admin Order Notifications Panel */}
+            <div className="mt-6 border border-[#d3b46e]/40 bg-[#041f19] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Instant Phone Alerts</p>
+                  <h3 className="serif mt-1 text-2xl text-[#f3eddf]">
+                    WhatsApp Order Notifications ({notifStatus?.admin_whatsapp || '+8801534643289'})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={testingNotif}
+                  onClick={async () => {
+                    setTestingNotif(true);
+                    setNotice('');
+                    try {
+                      const res = await sendAdminTestNotification(token);
+                      if (res.ok) {
+                        showToast(`Test order alert sent to ${res.admin_whatsapp}!`);
+                      } else {
+                        setNotice(
+                          'WhatsApp push secret (WHATSAPP_CALLMEBOT_APIKEY) is not set on Cloudflare yet — follow the 30-second CallMeBot activation step to receive instant WhatsApp notifications on +8801534643289.',
+                        );
+                      }
+                    } catch (err) {
+                      setNotice(err instanceof Error ? err.message : 'Test notification failed.');
+                    } finally {
+                      setTestingNotif(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 border border-[#d3b46e] bg-[#d3b46e] px-4 py-2 text-[10px] font-semibold uppercase tracking-[.14em] text-[#031c17] disabled:opacity-60"
+                >
+                  <Bell size={13} /> {testingNotif ? 'Sending…' : 'Send Test Alert'}
+                </button>
+              </div>
+              <div className="mt-3 grid gap-2 text-[11px] text-[#c5c3b6] sm:grid-cols-2">
+                <p>
+                  WhatsApp Push (CallMeBot):{' '}
+                  <strong className={notifStatus?.whatsapp_callmebot_configured ? 'text-[#b9d9ba]' : 'text-[#e3c88f]'}>
+                    {notifStatus?.whatsapp_callmebot_configured ? 'Active' : 'Needs WHATSAPP_CALLMEBOT_APIKEY secret'}
+                  </strong>
+                </p>
+                <p>
+                  WhatsApp Cloud API:{' '}
+                  <strong className={notifStatus?.whatsapp_cloud_configured ? 'text-[#b9d9ba]' : 'text-[#9ea79d]'}>
+                    {notifStatus?.whatsapp_cloud_configured ? 'Active' : 'Optional'}
+                  </strong>
+                </p>
+                <p>
+                  Admin Inbox Email (Brevo):{' '}
+                  <strong className={notifStatus?.brevo_email_configured ? 'text-[#b9d9ba]' : 'text-[#e3c88f]'}>
+                    {notifStatus?.brevo_email_configured ? 'Active (hello@manzoorbd.com)' : 'Needs BREVO_API_KEY secret'}
+                  </strong>
+                </p>
+                <p>
+                  Live Dashboard Auto-Alert: <strong className="text-[#b9d9ba]">Active (15s live check)</strong>
+                </p>
+              </div>
+            </div>
           </form>
         )}
 

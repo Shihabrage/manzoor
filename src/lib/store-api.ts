@@ -248,9 +248,9 @@ export const AVAILABLE_PRODUCT_IMAGES = [
 
 export const DEFAULT_BRAND_CONTENT: BrandContent = {
   key: 'home',
-  announcement: 'Complimentary White-Glove Delivery in Bangladesh · Worldwide Shipping · Lifetime Atelier Care',
+  announcement: 'Complimentary White-Glove Delivery in Bangladesh · Worldwide Shipping · Lifetime Care',
   bangla_tagline: 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য',
-  hero_eyebrow: 'The MANZOOR collection · Dhaka',
+  hero_eyebrow: 'The MANZOOR collection · Gulshan, Dhaka',
   hero_title: 'The art of carrying',
   hero_accent: 'beautifully.',
   hero_description: 'A considered collection of women’s handbags, fine jewelry, and heirloom textiles—shaped by quiet confidence and the artistry of Bangladesh.',
@@ -258,25 +258,33 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   hero_image_alt: 'Deep emerald structured calfskin leather handbag on travertine stone',
   collection_eyebrow: 'Curated by category',
   collection_heading: 'Shop the collection',
-  collection_description: 'Explore our three signature houses—crafted in small batches from heirloom materials and backed by complimentary lifetime atelier care.',
+  collection_description: 'Explore our three signature collections—crafted in small batches from heirloom materials and backed by complimentary lifetime care.',
   story_eyebrow: 'Our point of view',
   story_heading: 'Beautifully made. Unmistakably yours.',
-  story_body: 'MANZOOR is a Dhaka luxury house devoted to permanence: full-grain Italian and Tuscan leathers, heavy 18k gold vermeil over sterling silver, and Narayanganj pit-loom Jamdani silk. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime atelier care.',
+  story_body: 'MANZOOR is a Dhaka luxury house rooted in Gulshan and devoted to permanence: full-grain Italian and Tuscan leathers, heavy 18k gold vermeil over sterling silver, and Narayanganj pit-loom Jamdani silk. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime care.',
   story_image: '/images/products/scarf-jamdani-silk.webp',
   story_image_alt: 'Handwoven deep wine and antique gold Jamdani silk scarf',
   contact_heading: 'The finest details speak softly.',
-  contact_description: 'For bespoke enquiries, private appointments in Dhaka, or assistance with your order, our atelier team is here for you.',
+  contact_description: 'For private viewings in Gulshan, custom inquiries, or personal assistance with your order, our Dhaka studio team is here for you.',
   contact_email: 'hello@manzoorbd.com',
-  contact_phone: '01762049799',
+  contact_phone: '+8801534643289',
   bkash_number: '01762049799',
-  whatsapp_number: '01762049799',
+  whatsapp_number: '+8801534643289',
   delivery_inside_dhaka: 0,
   delivery_outside_dhaka: 0,
-  instagram_url: 'https://instagram.com/manzoor.dhaka',
+  instagram_url: '',
   facebook_url: 'https://www.facebook.com/manzoorbdltd/',
-  studio_address: 'Banani, Dhaka 1213, Bangladesh',
+  studio_address: 'Gulshan, Dhaka 1212, Bangladesh',
   international_payment_info:
-    'Bank Name: [Update in Admin -> Store & Content]\nAccount Name: MANZOOR\nAccount Number: [Account Number]\nSWIFT Code: [SWIFT Code]\nBranch: Dhaka, Bangladesh',
+    'Bank Name: [Update in Admin -> Store & Content]\nAccount Name: MANZOOR\nAccount Number: [Account Number]\nSWIFT Code: [SWIFT Code]\nBranch: Gulshan, Dhaka, Bangladesh',
+};
+
+export type CurrencyCode = 'BDT' | 'USD' | 'GBP';
+
+const CURRENCY_RATES: Record<CurrencyCode, number> = {
+  BDT: 1,
+  USD: 122,
+  GBP: 155,
 };
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/+$/, '');
@@ -295,6 +303,18 @@ export function formatBDT(amount: number): string {
   return `৳${Math.round(amount).toLocaleString('en-IN')}`;
 }
 
+export function formatDisplayPrice(bdtAmount: number, currency: CurrencyCode = 'BDT'): string {
+  if (currency === 'USD') {
+    const usd = Math.round(bdtAmount / CURRENCY_RATES.USD);
+    return `~$${usd.toLocaleString('en-US')} USD`;
+  }
+  if (currency === 'GBP') {
+    const gbp = Math.round(bdtAmount / CURRENCY_RATES.GBP);
+    return `~£${gbp.toLocaleString('en-GB')} GBP`;
+  }
+  return formatBDT(bdtAmount);
+}
+
 export function formatWhatsAppUrl(rawPhone: string, text?: string): string {
   const digits = (rawPhone || '').replace(/\D/g, '');
   if (!digits) return '';
@@ -302,6 +322,35 @@ export function formatWhatsAppUrl(rawPhone: string, text?: string): string {
   const query = text ? `?text=${encodeURIComponent(text)}` : '';
   return `https://wa.me/${intl}${query}`;
 }
+
+export type TrackedOrder = {
+  order_number: string;
+  customer_name: string;
+  delivery_zone: 'inside_dhaka' | 'outside_dhaka' | 'international';
+  country: string;
+  payment_method: 'cod' | 'bkash' | 'international';
+  payment_status: 'unpaid' | 'pending_verification' | 'verified' | 'refunded';
+  status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+  total: number;
+  created_at: string;
+  updated_at: string;
+  items: Array<{
+    product_slug: string;
+    product_name: string;
+    product_image: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+  }>;
+};
+
+export type AdminNotificationStatus = {
+  admin_whatsapp: string;
+  whatsapp_callmebot_configured: boolean;
+  whatsapp_cloud_configured: boolean;
+  webhook_configured: boolean;
+  brevo_email_configured: boolean;
+};
 
 async function request<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
   const controller = new AbortController();
@@ -365,6 +414,10 @@ export const getProductDetail = (slug: string, category?: string) => {
 };
 export const createOrder = (payload: CreateOrderPayload) =>
   request<OrderRecord>('/orders/', { method: 'POST', body: JSON.stringify(payload) });
+export const trackOrder = (orderNumber: string, phone: string) =>
+  request<TrackedOrder>(
+    `/orders/track/?order_number=${encodeURIComponent(orderNumber.trim())}&phone=${encodeURIComponent(phone.trim())}`,
+  );
 export const getCustomerMessages = (phone: string, sessionToken: string) =>
   request<{ phone: string; messages: ChatMessage[] }>(
     `/messages/?phone=${encodeURIComponent(phone)}&session_token=${encodeURIComponent(sessionToken)}`,
@@ -381,6 +434,14 @@ export const submitContactInquiry = (inquiry: ContactInquiry) =>
 
 // Admin API
 export const verifyAdminToken = (token: string) => request<{ ok: boolean }>('/admin/auth/verify/', undefined, token);
+export const getAdminNotificationStatus = (token: string) =>
+  request<AdminNotificationStatus>('/admin/notifications/status/', undefined, token);
+export const sendAdminTestNotification = (token: string) =>
+  request<{
+    ok: boolean;
+    admin_whatsapp: string;
+    delivery: { whatsapp_callmebot: boolean; whatsapp_cloud: boolean; webhook: boolean; email: boolean };
+  }>('/admin/notifications/test/', { method: 'POST' }, token);
 export const getAdminStats = (token: string) => request<AdminStats>('/admin/stats/', undefined, token);
 export const getAdminBrand = (token: string) => request<BrandContent>('/admin/brand/', undefined, token);
 export const updateAdminBrand = (token: string, payload: Partial<BrandContent>) =>

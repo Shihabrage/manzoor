@@ -1,13 +1,17 @@
 import { ArrowUpRight, Heart } from 'lucide-react';
 import type { MouseEvent } from 'react';
-import { formatBDT, resolveMediaUrl, type Product } from '@/lib/store-api';
+import { resolveMediaUrl, type Product } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function ProductCard({ product }: { product: Product }) {
-  const { navigate, toggleWishlist, isWishlisted } = useStore();
+  const { navigate, toggleWishlist, isWishlisted, formatPrice } = useStore();
   const detailHref = `/product/${product.category_slug}/${product.slug}`;
   const wishlisted = isWishlisted(product.slug);
   const outOfStock = product.stock <= 0;
+  const secondaryImage =
+    product.gallery && product.gallery.length > 1 && product.gallery[1] !== product.image
+      ? product.gallery[1]
+      : null;
 
   function openDetail(event: MouseEvent<HTMLAnchorElement>) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -26,8 +30,21 @@ export function ProductCard({ product }: { product: Product }) {
             height={853}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover transition duration-700 group-hover:scale-[1.04]"
+            className={`h-full w-full object-cover transition duration-700 ${
+              secondaryImage ? 'group-hover:opacity-0' : 'group-hover:scale-[1.04]'
+            }`}
           />
+          {secondaryImage && (
+            <img
+              src={resolveMediaUrl(secondaryImage)}
+              alt={`${product.name} alternate angle`}
+              width={640}
+              height={853}
+              loading="lazy"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover opacity-0 transition duration-700 group-hover:scale-[1.03] group-hover:opacity-100"
+            />
+          )}
         </a>
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-col gap-1.5">
@@ -68,7 +85,7 @@ export function ProductCard({ product }: { product: Product }) {
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#24483d] pt-3.5">
-          <span className="text-[14px] font-medium tracking-[.02em] text-[#f3eddf]">{formatBDT(product.price)}</span>
+          <span className="text-[14px] font-medium tracking-[.02em] text-[#f3eddf]">{formatPrice(product.price)}</span>
 
           <a
             href={detailHref}
