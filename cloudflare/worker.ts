@@ -2386,8 +2386,8 @@ async function handleAdminNotificationTest(request: Request, env: Env): Promise<
     shippingAddress: 'Gulshan, Dhaka 1212',
     paymentMethod: 'cod',
     orderNote: 'Live test from MANZOOR Admin Dashboard',
-    total: 34500,
-    items: [{ name: 'Dhaka Emerald Signature Tote', quantity: 1, lineTotal: 34500 }],
+    total: 13000,
+    items: [{ name: 'Dhaka Emerald Signature Tote', quantity: 1, lineTotal: 13000 }],
     adminWhatsappNumber: brand?.whatsapp_number || DEFAULT_ADMIN_WHATSAPP,
   });
   return jsonResponse(
