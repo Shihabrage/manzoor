@@ -1,2 +1,4 @@
 # Local-only Cloudflare Worker secrets (copy to .dev.vars; never commit .dev.vars)
 ADMIN_API_TOKEN=replace-with-a-strong-random-admin-token
+# Optional: Gemini AI API key for Live Chat Concierge (or configure directly in /admin -> AI Chatbot)
+GEMINI_API_KEY=

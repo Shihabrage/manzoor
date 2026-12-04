@@ -1,10 +1,27 @@
-import { MessageCircle, Phone, RefreshCw, Send, X } from 'lucide-react';
+import { Headphones, MessageCircle, Phone, RefreshCw, Send, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { getCustomerMessages, sendCustomerMessage, type ChatMessage } from '@/lib/store-api';
+import {
+  formatWhatsAppUrl,
+  getChatbotConfig,
+  getCustomerMessages,
+  sendCustomerMessage,
+  type ChatMessage,
+  type PublicChatbotConfig,
+} from '@/lib/store-api';
+import { useStore } from '@/lib/store-context';
 
 const PHONE_KEY = 'manzoor_chat_phone_v1';
 const NAME_KEY = 'manzoor_chat_name_v1';
 const SESSION_KEY = 'manzoor_chat_session_v1';
+
+const DEFAULT_CONFIG: PublicChatbotConfig = {
+  enabled: true,
+  ai_available: false,
+  bot_name: 'MANZOOR Concierge AI',
+  welcome_message:
+    'Assalamu Alaikum! Welcome to MANZOOR Concierge. Ask us anything about products, sizing, delivery, or your order.',
+  quick_replies: ['Handbags & Prices', 'Hijab Collection', 'Everyday Jewelry', 'Delivery & Payment', 'Track My Order'],
+};
 
 function getOrCreateSessionToken(): string {
   try {
@@ -21,17 +38,35 @@ function getOrCreateSessionToken(): string {
 }
 
 export function LiveChatWidget() {
+  const { brand } = useStore();
   const [open, setOpen] = useState(false);
   const [sessionToken] = useState<string>(() => getOrCreateSessionToken());
   const [phoneInput, setPhoneInput] = useState(() => localStorage.getItem(PHONE_KEY) || '');
   const [nameInput, setNameInput] = useState(() => localStorage.getItem(NAME_KEY) || '');
   const [activePhone, setActivePhone] = useState(() => localStorage.getItem(PHONE_KEY) || '');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [botConfig, setBotConfig] = useState<PublicChatbotConfig>(DEFAULT_CONFIG);
+  const [waitingForHuman, setWaitingForHuman] = useState(false);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void getChatbotConfig()
+      .then((cfg) => {
+        if (!cancelled) setBotConfig(cfg);
+      })
+      .catch(() => {
+        // fallback to defaults
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const loadHistory = useCallback(
     async (phone: string, silent = false) => {
@@ -42,6 +77,9 @@ export function LiveChatWidget() {
         setActivePhone(res.phone);
         setPhoneInput(res.phone);
         setMessages(res.messages);
+        if (res.thread_state) {
+          setWaitingForHuman(Boolean(res.thread_state.needs_human || res.thread_state.ai_paused));
+        }
         localStorage.setItem(PHONE_KEY, res.phone);
       } catch (err) {
         if (!silent) {
@@ -60,18 +98,18 @@ export function LiveChatWidget() {
     }
   }, [open, activePhone, loadHistory]);
 
-  // Poll every 12s while open so admin replies show up live
+  // Poll every 10s while open so human admin replies show up live
   useEffect(() => {
     if (!open || !activePhone) return;
     const id = setInterval(() => {
       void loadHistory(activePhone, true);
-    }, 12000);
+    }, 10000);
     return () => clearInterval(id);
   }, [open, activePhone, loadHistory]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, open]);
+  }, [messages, open, sending]);
 
   async function handleConnectPhone(event: FormEvent) {
     event.preventDefault();
@@ -86,47 +124,110 @@ export function LiveChatWidget() {
     await loadHistory(cleaned);
   }
 
-  async function handleSend(event: FormEvent) {
-    event.preventDefault();
-    if (!draft.trim() || !activePhone) return;
+  async function sendTextMessage(text: string, requestHuman = false) {
+    const cleaned = text.trim();
+    if ((!cleaned && !requestHuman) || !activePhone || sending) return;
+
+    const optimisticId = -Date.now();
+    const displayText = cleaned || 'I would like to speak with a MANZOOR human team member.';
+    const optimisticMsg: ChatMessage = {
+      id: optimisticId,
+      phone: activePhone,
+      customer_name: nameInput.trim(),
+      sender: 'customer',
+      message: displayText,
+      created_at: new Date().toISOString(),
+    };
+
     setSending(true);
     setError('');
+    setDraft('');
+    setMessages((prev) => [...prev, optimisticMsg]);
+
     try {
-      const saved = await sendCustomerMessage({
+      const res = await sendCustomerMessage({
         phone: activePhone,
         customer_name: nameInput.trim(),
-        message: draft.trim(),
+        message: displayText,
         session_token: sessionToken,
+        request_human: requestHuman,
       });
-      setMessages((prev) => [...prev, saved]);
-      setDraft('');
+
+      const savedCustomerMsg: ChatMessage = {
+        id: res.id,
+        phone: res.phone,
+        customer_name: res.customer_name,
+        sender: res.sender,
+        message: res.message,
+        is_ai: res.is_ai,
+        needs_human: res.needs_human,
+        created_at: res.created_at,
+      };
+
+      setMessages((prev) => {
+        const replaced = prev.map((m) => (m.id === optimisticId ? savedCustomerMsg : m));
+        if (res.reply) {
+          return [...replaced, res.reply];
+        }
+        return replaced;
+      });
+
+      if (res.handoff || res.ai_paused) {
+        setWaitingForHuman(true);
+      }
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      setDraft(cleaned);
       setError(err instanceof Error ? err.message : 'Failed to send message.');
     } finally {
       setSending(false);
     }
   }
 
+  async function handleSend(event: FormEvent) {
+    event.preventDefault();
+    await sendTextMessage(draft);
+  }
+
   function switchNumber() {
     setActivePhone('');
     setMessages([]);
+    setWaitingForHuman(false);
     setError('');
     localStorage.removeItem(PHONE_KEY);
   }
+
+  const whatsappFallback = formatWhatsAppUrl(
+    brand.whatsapp_number || brand.contact_phone || '+8801534643289',
+    `Assalamu Alaikum MANZOOR, I was chatting on manzoorbd.com (${activePhone}) and need assistance.`,
+  );
 
   return (
     <div className="fixed bottom-5 right-5 z-40">
       {open && (
         <div
-          className="mb-3 flex h-[470px] w-[min(92vw,370px)] flex-col overflow-hidden border border-[#d3b46e]/60 bg-[#05241d] text-[#f3eddf] shadow-2xl"
+          className="mb-3 flex h-[500px] w-[min(92vw,380px)] flex-col overflow-hidden border border-[#d3b46e]/60 bg-[#05241d] text-[#f3eddf] shadow-2xl"
           role="dialog"
           aria-label="MANZOOR Concierge Messages"
         >
           <div className="flex items-center justify-between border-b border-[#24483d] bg-[#031c17] px-4 py-3.5">
             <div>
-              <p className="serif text-lg leading-none text-[#f3eddf]">MANZOOR Client Care</p>
+              <div className="flex items-center gap-1.5">
+                <p className="serif text-lg leading-none text-[#f3eddf]">MANZOOR Client Care</p>
+                {botConfig.ai_available && !waitingForHuman && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#d3b46e]/40 bg-[#0d372c] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-[.12em] text-[#e3c88f]">
+                    <Sparkles size={9} /> AI
+                  </span>
+                )}
+              </div>
               <p className="mt-1 text-[10px] text-[#c5c3b6]">
-                {activePhone ? `Private session · ${activePhone}` : 'Direct Gulshan Studio Support'}
+                {activePhone
+                  ? waitingForHuman
+                    ? 'Connected to Gulshan Studio Team · Please wait'
+                    : botConfig.ai_available
+                      ? `${botConfig.bot_name} · Instant reply`
+                      : `Private session · ${activePhone}`
+                  : 'Direct Gulshan Studio Support'}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -154,10 +255,12 @@ export function LiveChatWidget() {
           {!activePhone ? (
             <form onSubmit={handleConnectPhone} className="flex flex-1 flex-col justify-center gap-4 p-5">
               <div>
-                <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Direct Support · সরাসরি বার্তা</p>
+                <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">
+                  {botConfig.ai_available ? 'Instant AI Concierge · সরাসরি বার্তা' : 'Direct Support · সরাসরি বার্তা'}
+                </p>
                 <h3 className="serif mt-1.5 text-2xl">Speak with our Gulshan Studio</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#b8b8ac]">
-                  Enter your mobile number to start a private conversation with our client care team.
+                  Enter your mobile number to get instant answers about handbags, hijabs, jewelry, delivery, or your order.
                 </p>
               </div>
 
@@ -199,35 +302,86 @@ export function LiveChatWidget() {
             </form>
           ) : (
             <>
-              <div className="flex items-center justify-between border-b border-[#1d3f35] bg-[#082f26] px-4 py-1.5 text-[10px] text-[#b8b8ac]">
-                <span>Private session · {activePhone}</span>
-                <button type="button" onClick={switchNumber} className="text-[#d0ae68] underline hover:text-[#f1e7d2]">
-                  Change number
-                </button>
+              <div className="flex items-center justify-between gap-2 border-b border-[#1d3f35] bg-[#082f26] px-4 py-1.5 text-[10px] text-[#b8b8ac]">
+                <span className="truncate">Session · {activePhone}</span>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  {botConfig.ai_available && !waitingForHuman && (
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void sendTextMessage('', true)}
+                      className="inline-flex items-center gap-1 text-[#e3c88f] hover:text-[#fff2d4] disabled:opacity-50"
+                    >
+                      <Headphones size={11} /> Talk to Human
+                    </button>
+                  )}
+                  <button type="button" onClick={switchNumber} className="text-[#d0ae68] underline hover:text-[#f1e7d2]">
+                    Change
+                  </button>
+                </div>
               </div>
+
+              {waitingForHuman && (
+                <div className="flex items-center justify-between gap-2 border-b border-[#d3b46e]/30 bg-[#1a3126] px-3.5 py-2 text-[10px] text-[#f1e7d2]">
+                  <span>Gulshan specialist notified — please wait for our team reply.</span>
+                  {whatsappFallback && (
+                    <a
+                      href={whatsappFallback}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0 font-semibold text-[#d3b46e] underline"
+                    >
+                      WhatsApp
+                    </a>
+                  )}
+                </div>
+              )}
 
               <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
                 {loading && messages.length === 0 ? (
                   <p className="text-center text-xs text-[#9ea79d]">Loading your messages…</p>
                 ) : messages.length === 0 ? (
-                  <div className="rounded-sm border border-[#24483d] bg-[#082f26] p-3.5 text-xs leading-relaxed text-[#c5c3b6]">
-                    Assalamu Alaikum! Welcome to MANZOOR Concierge. Ask us anything about products, sizing, delivery, or your order.
+                  <div className="space-y-3">
+                    <div className="rounded-sm border border-[#24483d] bg-[#082f26] p-3.5 text-xs leading-relaxed text-[#d7d3c6]">
+                      <p className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
+                        {botConfig.ai_available && <Sparkles size={10} />}
+                        {botConfig.ai_available ? botConfig.bot_name : 'MANZOOR Team'}
+                      </p>
+                      <p className="whitespace-pre-wrap">{botConfig.welcome_message}</p>
+                    </div>
+                    {botConfig.quick_replies.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {botConfig.quick_replies.map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            disabled={sending}
+                            onClick={() => void sendTextMessage(chip)}
+                            className="border border-[#315348] bg-[#041f19] px-2.5 py-1.5 text-[11px] text-[#e3c88f] transition hover:border-[#d3b46e] hover:bg-[#0b342a] disabled:opacity-50"
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   messages.map((msg) => {
                     const isCustomer = msg.sender === 'customer';
+                    const isAi = !isCustomer && Boolean(msg.is_ai);
                     return (
                       <div key={msg.id} className={`flex flex-col ${isCustomer ? 'items-end' : 'items-start'}`}>
                         <div
-                          className={`max-w-[82%] px-3.5 py-2.5 text-xs leading-relaxed ${
+                          className={`max-w-[84%] px-3.5 py-2.5 text-xs leading-relaxed ${
                             isCustomer
                               ? 'bg-[#d3b46e] text-[#031c17]'
                               : 'border border-[#315348] bg-[#0a3329] text-[#f3eddf]'
                           }`}
                         >
                           {!isCustomer && (
-                            <p className="mb-1 text-[9px] font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
-                              MANZOOR Team
+                            <p className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
+                              {isAi && <Sparkles size={10} />}
+                              {isAi ? msg.customer_name || botConfig.bot_name : 'MANZOOR Team'}
                             </p>
                           )}
                           <p className="whitespace-pre-wrap break-words">{msg.message}</p>
@@ -239,6 +393,19 @@ export function LiveChatWidget() {
                     );
                   })
                 )}
+
+                {sending && botConfig.ai_available && !waitingForHuman && (
+                  <div className="flex flex-col items-start">
+                    <div className="border border-[#315348] bg-[#0a3329] px-3.5 py-2.5 text-xs text-[#c5c3b6]">
+                      <p className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
+                        <Sparkles size={10} className="animate-pulse" />
+                        {botConfig.bot_name}
+                      </p>
+                      <p className="animate-pulse text-[11px] text-[#9eb2a8]">Typing reply…</p>
+                    </div>
+                  </div>
+                )}
+
                 <div ref={endRef} />
               </div>
 
@@ -249,9 +416,10 @@ export function LiveChatWidget() {
                   type="text"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Write a message..."
+                  placeholder="Write a message in English or Bangla..."
                   maxLength={2000}
-                  className="flex-1 bg-transparent px-2 py-1.5 text-xs text-[#f3eddf] outline-none placeholder:text-[#7c8f85]"
+                  disabled={sending}
+                  className="flex-1 bg-transparent px-2 py-1.5 text-xs text-[#f3eddf] outline-none placeholder:text-[#7c8f85] disabled:opacity-60"
                 />
                 <button
                   type="submit"

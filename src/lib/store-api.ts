@@ -154,7 +154,21 @@ export type ChatMessage = {
   sender: 'customer' | 'admin';
   message: string;
   is_read_by_admin?: number;
+  is_ai?: number;
+  needs_human?: number;
   created_at: string;
+};
+
+export type ChatThreadState = {
+  ai_paused: boolean;
+  needs_human: boolean;
+  handoff_reason?: string;
+};
+
+export type SendCustomerMessageResponse = ChatMessage & {
+  reply?: ChatMessage | null;
+  handoff?: boolean;
+  ai_paused?: boolean;
 };
 
 export type AdminChatThread = {
@@ -165,6 +179,62 @@ export type AdminChatThread = {
   last_at: string;
   last_message: string;
   last_sender: 'customer' | 'admin';
+  last_is_ai?: number;
+  ai_paused?: number;
+  needs_human?: number;
+  handoff_reason?: string;
+};
+
+export type PublicChatbotConfig = {
+  enabled: boolean;
+  ai_available: boolean;
+  bot_name: string;
+  welcome_message: string;
+  quick_replies: string[];
+};
+
+export type AdminChatbotSettings = {
+  enabled: boolean;
+  api_key_configured: boolean;
+  api_key_source: 'admin' | 'env' | 'none';
+  api_key_masked: string;
+  has_saved_admin_key: boolean;
+  has_env_secret_key: boolean;
+  gemini_model: string;
+  bot_name: string;
+  welcome_message: string;
+  persona_prompt: string;
+  business_info: string;
+  delivery_and_policy: string;
+  payment_info: string;
+  faq_knowledge: string;
+  handoff_message: string;
+  escalation_rules: string;
+  quick_replies: string[];
+  include_live_catalog: boolean;
+  auto_pause_on_admin_reply: boolean;
+  max_history_messages: number;
+  updated_at?: string;
+};
+
+export type AdminChatbotUpdatePayload = Partial<
+  Omit<
+    AdminChatbotSettings,
+    'api_key_configured' | 'api_key_source' | 'api_key_masked' | 'has_saved_admin_key' | 'has_env_secret_key' | 'updated_at'
+  >
+> & {
+  gemini_api_key?: string;
+  clear_api_key?: boolean;
+};
+
+export type AdminChatbotTestResult = {
+  ok: boolean;
+  reply: string;
+  handoff: boolean;
+  handoff_reason: string;
+  endpoint_used?: string;
+  model_used?: string;
+  error?: string;
 };
 
 export type ContactInquiry = {
@@ -218,6 +288,7 @@ export type AdminStats = {
   communications: {
     unread_messages: number;
     total_conversations: number;
+    handoff_conversations?: number;
     new_inquiries: number;
   };
   channel_sales?: Array<{
@@ -387,9 +458,9 @@ export type AdminNotificationStatus = {
   brevo_email_configured: boolean;
 };
 
-async function request<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, token?: string, timeoutMs = 12000): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${apiBase}${path}`, {
       ...init,
@@ -453,8 +524,9 @@ export const trackOrder = (orderNumber: string, phone: string) =>
   request<TrackedOrder>(
     `/orders/track/?order_number=${encodeURIComponent(orderNumber.trim())}&phone=${encodeURIComponent(phone.trim())}`,
   );
+export const getChatbotConfig = () => request<PublicChatbotConfig>('/chatbot/config/');
 export const getCustomerMessages = (phone: string, sessionToken: string) =>
-  request<{ phone: string; messages: ChatMessage[] }>(
+  request<{ phone: string; messages: ChatMessage[]; thread_state?: ChatThreadState }>(
     `/messages/?phone=${encodeURIComponent(phone)}&session_token=${encodeURIComponent(sessionToken)}`,
   );
 export const sendCustomerMessage = (payload: {
@@ -463,7 +535,8 @@ export const sendCustomerMessage = (payload: {
   message: string;
   session_token?: string;
   internal_only?: boolean;
-}) => request<ChatMessage>('/messages/', { method: 'POST', body: JSON.stringify(payload) });
+  request_human?: boolean;
+}) => request<SendCustomerMessageResponse>('/messages/', { method: 'POST', body: JSON.stringify(payload) }, undefined, 28000);
 export const submitContactInquiry = (inquiry: ContactInquiry) =>
   request<{ detail: string }>('/inquiries/', { method: 'POST', body: JSON.stringify(inquiry) });
 
@@ -481,6 +554,15 @@ export const getAdminStats = (token: string) => request<AdminStats>('/admin/stat
 export const getAdminBrand = (token: string) => request<BrandContent>('/admin/brand/', undefined, token);
 export const updateAdminBrand = (token: string, payload: Partial<BrandContent>) =>
   request<BrandContent>('/admin/brand/', { method: 'PUT', body: JSON.stringify(payload) }, token);
+
+export const getAdminChatbotSettings = (token: string) =>
+  request<AdminChatbotSettings>('/admin/chatbot/', undefined, token);
+export const updateAdminChatbotSettings = (token: string, payload: AdminChatbotUpdatePayload) =>
+  request<AdminChatbotSettings>('/admin/chatbot/', { method: 'PUT', body: JSON.stringify(payload) }, token);
+export const testAdminChatbot = (
+  token: string,
+  payload: AdminChatbotUpdatePayload & { message?: string },
+) => request<AdminChatbotTestResult>('/admin/chatbot/test/', { method: 'POST', body: JSON.stringify(payload) }, token, 28000);
 
 export const getAdminCategories = (token: string) => request<Category[]>('/admin/categories/', undefined, token);
 export const createAdminCategory = (token: string, payload: Partial<Category>) =>
@@ -507,9 +589,23 @@ export const updateAdminOrder = (
 
 export const getAdminMessageThreads = (token: string) => request<AdminChatThread[]>('/admin/messages/', undefined, token);
 export const getAdminThreadMessages = (token: string, phone: string) =>
-  request<{ phone: string; messages: ChatMessage[] }>(`/admin/messages/${encodeURIComponent(phone)}/`, undefined, token);
+  request<{ phone: string; messages: ChatMessage[]; thread_state?: ChatThreadState }>(
+    `/admin/messages/${encodeURIComponent(phone)}/`,
+    undefined,
+    token,
+  );
 export const sendAdminReply = (token: string, phone: string, message: string) =>
   request<ChatMessage>('/admin/messages/reply/', { method: 'POST', body: JSON.stringify({ phone, message }) }, token);
+export const updateAdminThreadState = (
+  token: string,
+  phone: string,
+  payload: { ai_paused?: boolean; needs_human?: boolean; handoff_reason?: string },
+) =>
+  request<{ phone: string } & ChatThreadState>(
+    `/admin/messages/${encodeURIComponent(phone)}/state/`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+    token,
+  );
 
 export const getAdminInquiries = (token: string) => request<AdminInquiryRecord[]>('/admin/inquiries/', undefined, token);
 export const updateAdminInquiry = (token: string, id: number, status: AdminInquiryRecord['status']) =>

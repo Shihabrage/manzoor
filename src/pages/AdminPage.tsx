@@ -1,20 +1,26 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
   Bell,
+  Bot,
   FolderTree,
   Inbox,
   LogOut,
   MessageSquare,
   Package,
+  PauseCircle,
+  PlayCircle,
   Plus,
   RefreshCw,
   Send,
   Settings,
   ShoppingCart,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AdminChatbotTab } from '@/components/AdminChatbotTab';
 import { AdminImageManager } from '@/components/AdminImageManager';
 import {
   createAdminCategory,
@@ -25,6 +31,7 @@ import {
   formatWhatsAppUrl,
   getAdminBrand,
   getAdminCategories,
+  getAdminChatbotSettings,
   getAdminInquiries,
   getAdminMessageThreads,
   getAdminNotificationStatus,
@@ -40,7 +47,9 @@ import {
   updateAdminInquiry,
   updateAdminOrder,
   updateAdminProduct,
+  updateAdminThreadState,
   verifyAdminToken,
+  type AdminChatbotSettings,
   type AdminChatThread,
   type AdminInquiryRecord,
   type AdminNotificationStatus,
@@ -48,12 +57,13 @@ import {
   type BrandContent,
   type Category,
   type ChatMessage,
+  type ChatThreadState,
   type OrderRecord,
   type Product,
 } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
-type Tab = 'stats' | 'orders' | 'products' | 'categories' | 'messages' | 'brand' | 'inquiries';
+type Tab = 'stats' | 'orders' | 'products' | 'categories' | 'messages' | 'chatbot' | 'brand' | 'inquiries';
 const TOKEN_STORAGE_KEY = 'manzoor_admin_token_v1';
 
 function slugify(text: string): string {
@@ -79,7 +89,9 @@ export function AdminPage() {
   const [threads, setThreads] = useState<AdminChatThread[]>([]);
   const [activeThreadPhone, setActiveThreadPhone] = useState('');
   const [threadMessages, setThreadMessages] = useState<ChatMessage[]>([]);
+  const [activeThreadState, setActiveThreadState] = useState<ChatThreadState>({ ai_paused: false, needs_human: false });
   const [replyDraft, setReplyDraft] = useState('');
+  const [chatbotSettings, setChatbotSettings] = useState<AdminChatbotSettings | null>(null);
   const [inquiries, setInquiries] = useState<AdminInquiryRecord[]>([]);
   const [brandForm, setBrandForm] = useState<BrandContent>(brand);
   const [notifStatus, setNotifStatus] = useState<AdminNotificationStatus | null>(null);
@@ -135,7 +147,7 @@ export function AdminPage() {
   const loadAll = useCallback(async (adminToken: string) => {
     setBusy(true);
     try {
-      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus] = await Promise.all([
+      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg] = await Promise.all([
         getAdminStats(adminToken),
         getAdminOrders(adminToken),
         getAdminProducts(adminToken),
@@ -144,6 +156,7 @@ export function AdminPage() {
         getAdminInquiries(adminToken),
         getAdminBrand(adminToken),
         getAdminNotificationStatus(adminToken).catch(() => null),
+        getAdminChatbotSettings(adminToken).catch(() => null),
       ]);
       setStats(st);
       setOrders(ord);
@@ -158,6 +171,7 @@ export function AdminPage() {
       setInquiries(inq);
       setBrandForm(adminBrand);
       if (nStatus) setNotifStatus(nStatus);
+      if (botCfg) setChatbotSettings(botCfg);
       setAuthReady(true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Admin authentication failed.');
@@ -175,17 +189,19 @@ export function AdminPage() {
     }
   }, [token, loadAll]);
 
-  // Live 15-second order polling so admin gets instant new-order alerts in dashboard + browser notification
+  // Live 15-second order & chat polling so admin gets instant new-order alerts and chat updates
   useEffect(() => {
     if (!authReady || !token) return;
     const timer = window.setInterval(async () => {
       try {
-        const [freshOrders, freshStats] = await Promise.all([
+        const [freshOrders, freshStats, freshThreads] = await Promise.all([
           getAdminOrders(token),
           getAdminStats(token),
+          getAdminMessageThreads(token),
         ]);
         setOrders(freshOrders);
         setStats(freshStats);
+        setThreads(freshThreads);
         if (knownOrderIdsRef.current) {
           const brandNew = freshOrders.find((o) => !knownOrderIdsRef.current?.has(o.id));
           if (brandNew) {
@@ -235,6 +251,7 @@ export function AdminPage() {
     try {
       const res = await getAdminThreadMessages(token, phone);
       setThreadMessages(res.messages);
+      setActiveThreadState(res.thread_state ?? { ai_paused: false, needs_human: false, handoff_reason: '' });
       setThreads((prev) => prev.map((t) => (t.phone === phone ? { ...t, unread_count: 0 } : t)));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Could not load thread.');
@@ -248,9 +265,40 @@ export function AdminPage() {
       const saved = await sendAdminReply(token, activeThreadPhone, replyDraft.trim());
       setThreadMessages((prev) => [...prev, saved]);
       setReplyDraft('');
+      setActiveThreadState((prev) => ({
+        ai_paused: chatbotSettings?.auto_pause_on_admin_reply ? true : prev.ai_paused,
+        needs_human: false,
+        handoff_reason: '',
+      }));
       void getAdminMessageThreads(token).then(setThreads);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Failed to send reply.');
+    }
+  }
+
+  async function handleToggleThreadAi(nextPaused: boolean) {
+    if (!activeThreadPhone) return;
+    try {
+      const updated = await updateAdminThreadState(token, activeThreadPhone, {
+        ai_paused: nextPaused,
+        needs_human: false,
+        handoff_reason: '',
+      });
+      setActiveThreadState({
+        ai_paused: updated.ai_paused,
+        needs_human: updated.needs_human,
+        handoff_reason: updated.handoff_reason,
+      });
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.phone === activeThreadPhone
+            ? { ...t, ai_paused: updated.ai_paused ? 1 : 0, needs_human: updated.needs_human ? 1 : 0, handoff_reason: '' }
+            : t,
+        ),
+      );
+      showToast(nextPaused ? 'AI paused for this customer (human mode)' : 'Gemini AI resumed for this customer');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not update AI thread state.');
     }
   }
 
@@ -477,12 +525,16 @@ export function AdminPage() {
     );
   }
 
+  const messageAlertCount =
+    (stats?.communications.unread_messages ?? 0) + (stats?.communications.handoff_conversations ?? 0);
+
   const navItems: Array<{ id: Tab; label: string; icon: typeof BarChart3; badge?: number }> = [
     { id: 'stats', label: 'Statistics', icon: BarChart3 },
     { id: 'orders', label: 'Orders', icon: ShoppingCart, badge: stats?.orders.pending },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'categories', label: 'Categories', icon: FolderTree },
-    { id: 'messages', label: 'Messages', icon: MessageSquare, badge: stats?.communications.unread_messages },
+    { id: 'messages', label: 'Messages', icon: MessageSquare, badge: messageAlertCount },
+    { id: 'chatbot', label: 'AI Chatbot', icon: Bot },
     { id: 'brand', label: 'Store & Content', icon: Settings },
     { id: 'inquiries', label: 'Inquiries', icon: Inbox, badge: stats?.communications.new_inquiries },
   ];
@@ -1307,10 +1359,17 @@ export function AdminPage() {
 
         {/* TAB 5: LIVE MESSAGES INBOX */}
         {tab === 'messages' && (
-          <div className="grid min-h-[520px] gap-4 lg:grid-cols-[320px_1fr]">
+          <div className="grid min-h-[520px] gap-4 lg:grid-cols-[340px_1fr]">
             <div className="border border-[#24483d] bg-[#072a22]">
-              <div className="border-b border-[#24483d] px-4 py-3 text-xs font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
-                Customer Conversations ({threads.length})
+              <div className="flex items-center justify-between border-b border-[#24483d] px-4 py-3 text-xs font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
+                <span>Customer Conversations ({threads.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setTab('chatbot')}
+                  className="inline-flex items-center gap-1 border border-[#315348] bg-[#041f19] px-2 py-1 text-[9px] text-[#e3c88f] hover:border-[#d3b46e]"
+                >
+                  <Bot size={11} /> AI Settings
+                </button>
               </div>
               <div className="divide-y divide-[#1a3a30]">
                 {threads.length === 0 ? (
@@ -1325,16 +1384,29 @@ export function AdminPage() {
                         activeThreadPhone === t.phone ? 'bg-[#0e4236]' : ''
                       }`}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[#f3eddf]">{t.phone}</span>
-                        {t.unread_count > 0 && (
-                          <span className="rounded-full bg-[#d3b46e] px-1.5 py-0.5 text-[9px] font-bold text-[#031c17]">
-                            {t.unread_count} new
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1">
+                          {Boolean(t.needs_human) && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#e6a44c] px-1.5 py-0.5 text-[9px] font-bold text-[#1c1304]">
+                              <AlertTriangle size={9} /> Waiting
+                            </span>
+                          )}
+                          {t.unread_count > 0 && (
+                            <span className="rounded-full bg-[#d3b46e] px-1.5 py-0.5 text-[9px] font-bold text-[#031c17]">
+                              {t.unread_count} new
+                            </span>
+                          )}
+                        </div>
                       </div>
                       {t.customer_name && <p className="text-[11px] text-[#d0ae68]">{t.customer_name}</p>}
-                      <p className="mt-1 truncate text-[11px] text-[#9ea79d]">{t.last_message}</p>
+                      {t.handoff_reason && Boolean(t.needs_human) && (
+                        <p className="mt-0.5 truncate text-[10px] text-[#f2c885]">Reason: {t.handoff_reason}</p>
+                      )}
+                      <p className="mt-1 truncate text-[11px] text-[#9ea79d]">
+                        {t.last_sender === 'admin' ? (t.last_is_ai ? 'AI: ' : 'You: ') : ''}
+                        {t.last_message}
+                      </p>
                     </button>
                   ))
                 )}
@@ -1350,10 +1422,42 @@ export function AdminPage() {
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#24483d] bg-[#031c17] px-5 py-3">
                     <div>
-                      <p className="text-sm font-semibold">{activeThreadPhone}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold">{activeThreadPhone}</p>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[.12em] ${
+                            activeThreadState.needs_human
+                              ? 'bg-[#e6a44c] text-[#1c1304]'
+                              : activeThreadState.ai_paused
+                                ? 'border border-[#5c786e] bg-[#0c3027] text-[#c7d3cc]'
+                                : 'border border-[#4c8f68] bg-[#0c3c28] text-[#b9e6c6]'
+                          }`}
+                        >
+                          {activeThreadState.needs_human
+                            ? 'Needs Human Reply'
+                            : activeThreadState.ai_paused
+                              ? 'Human Mode (AI Paused)'
+                              : 'Gemini AI Active'}
+                        </span>
+                      </div>
                       <p className="text-[10px] text-[#9ea79d]">Replies appear immediately in the customer’s chat widget.</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleThreadAi(!activeThreadState.ai_paused)}
+                        className="inline-flex items-center gap-1 border border-[#4a6f62] bg-[#0a3026] px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[.12em] text-[#d8e6df] hover:border-[#d3b46e]"
+                      >
+                        {activeThreadState.ai_paused ? (
+                          <>
+                            <PlayCircle size={12} className="text-[#8ee0a9]" /> Resume AI
+                          </>
+                        ) : (
+                          <>
+                            <PauseCircle size={12} className="text-[#f0c784]" /> Pause AI
+                          </>
+                        )}
+                      </button>
                       <a
                         href={`https://wa.me/${activeThreadPhone.replace(/[^\d]/g, '')}?text=${encodeURIComponent(
                           `Assalamu Alaikum,\n\nThank you for contacting MANZOOR. Here are our bank account details for your international payment:\n\n${brandForm.international_payment_info || ''}`,
@@ -1377,20 +1481,42 @@ export function AdminPage() {
                       </button>
                     </div>
                   </div>
+
+                  {activeThreadState.needs_human && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d3b46e]/40 bg-[#2b2210] px-5 py-2 text-[11px] text-[#f5d59c]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <AlertTriangle size={13} />
+                        AI asked this customer to wait
+                        {activeThreadState.handoff_reason ? `: "${activeThreadState.handoff_reason}"` : '.'}
+                      </span>
+                      <span className="text-[10px] text-[#d9bc86]">Reply below to take over & clear alert.</span>
+                    </div>
+                  )}
+
                   <div className="flex-1 space-y-3 overflow-y-auto p-5">
                     {threadMessages.map((msg) => {
                       const isAdmin = msg.sender === 'admin';
+                      const isAi = isAdmin && Boolean(msg.is_ai);
                       return (
                         <div key={msg.id} className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}>
                           <div
                             className={`max-w-[78%] px-3.5 py-2.5 text-xs leading-relaxed ${
-                              isAdmin ? 'bg-[#d3b46e] text-[#031c17]' : 'border border-[#315348] bg-[#041f19] text-[#f3eddf]'
+                              isAi
+                                ? 'border border-[#d3b46e]/60 bg-[#0e3c31] text-[#f3eddf]'
+                                : isAdmin
+                                  ? 'bg-[#d3b46e] text-[#031c17]'
+                                  : 'border border-[#315348] bg-[#041f19] text-[#f3eddf]'
                             }`}
                           >
+                            {isAi && (
+                              <p className="mb-1 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[.14em] text-[#d0ae68]">
+                                <Sparkles size={10} /> {msg.customer_name || 'Gemini AI'}
+                              </p>
+                            )}
                             <p className="whitespace-pre-wrap break-words">{msg.message}</p>
                           </div>
                           <span className="mt-1 text-[9px] text-[#8a9990]">
-                            {isAdmin ? 'Admin' : msg.customer_name || msg.phone} ·{' '}
+                            {isAi ? 'AI Chatbot' : isAdmin ? 'Human Admin' : msg.customer_name || msg.phone} ·{' '}
                             {new Date(msg.created_at).toLocaleString()}
                           </span>
                         </div>
@@ -1417,6 +1543,17 @@ export function AdminPage() {
               )}
             </div>
           </div>
+        )}
+
+        {/* TAB 6: GEMINI AI CHATBOT SETTINGS & PREFILLED KNOWLEDGE */}
+        {tab === 'chatbot' && (
+          <AdminChatbotTab
+            token={token}
+            initialSettings={chatbotSettings}
+            onSettingsUpdated={setChatbotSettings}
+            onNotice={setNotice}
+            onToast={showToast}
+          />
         )}
 
         {/* TAB 6: STORE & BRAND SETTINGS */}

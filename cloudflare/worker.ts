@@ -1,3 +1,17 @@
+import {
+  buildChatbotSystemPrompt,
+  callGeminiChat,
+  DEFAULT_CHATBOT_SETTINGS,
+  formatAdminChatbotResponse,
+  formatPublicChatbotConfig,
+  getChatbotSettings,
+  getThreadState,
+  notifyAdminChatHandoff,
+  resolveGeminiApiKey,
+  upsertThreadState,
+  type ChatbotHistoryItem,
+} from './chatbot';
+
 export interface Env {
   DB: D1Database;
   MEDIA_BUCKET?: R2Bucket;
@@ -6,6 +20,8 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   R2_FREE_TIER_BYTES?: string;
   ADMIN_API_TOKEN?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
   BREVO_API_KEY?: string;
   ADMIN_WHATSAPP_NUMBER?: string;
   WHATSAPP_CALLMEBOT_APIKEY?: string;
@@ -1312,6 +1328,13 @@ async function handleTrackOrder(request: Request, env: Env): Promise<Response> {
   );
 }
 
+async function handleGetPublicChatbotConfig(request: Request, env: Env): Promise<Response> {
+  const settings = await getChatbotSettings(env.DB);
+  return jsonResponse(formatPublicChatbotConfig(env, settings), 200, request, env, {
+    'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
+  });
+}
+
 async function handleGetCustomerMessages(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const phone = normalizePhone(url.searchParams.get('phone') ?? '');
@@ -1323,22 +1346,38 @@ async function handleGetCustomerMessages(request: Request, env: Env): Promise<Re
     return jsonResponse({ detail: 'A valid chat session token is required.' }, 400, request, env);
   }
 
-  const result = await env.DB.prepare(
-    `SELECT id, phone, customer_name, sender, message, created_at
-     FROM customer_messages
-     WHERE phone = ? AND session_token = ?
-     ORDER BY created_at ASC, id ASC
-     LIMIT 200`,
-  )
-    .bind(phone, sessionToken)
-    .all();
+  const [result, threadState] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, phone, customer_name, sender, message, is_ai, needs_human, created_at
+       FROM customer_messages
+       WHERE phone = ? AND session_token = ?
+       ORDER BY created_at ASC, id ASC
+       LIMIT 200`,
+    )
+      .bind(phone, sessionToken)
+      .all(),
+    getThreadState(env.DB, phone),
+  ]);
 
-  return jsonResponse({ phone, messages: result.results ?? [] }, 200, request, env, {
-    'Cache-Control': 'no-store',
-  });
+  return jsonResponse(
+    {
+      phone,
+      messages: result.results ?? [],
+      thread_state: {
+        ai_paused: Boolean(threadState.ai_paused),
+        needs_human: Boolean(threadState.needs_human),
+      },
+    },
+    200,
+    request,
+    env,
+    {
+      'Cache-Control': 'no-store',
+    },
+  );
 }
 
-async function handleSendCustomerMessage(request: Request, env: Env): Promise<Response> {
+async function handleSendCustomerMessage(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const allowed = await checkRateLimit(request, env, 'chat', MESSAGE_LIMIT_PER_HOUR);
   if (!allowed) {
     return jsonResponse({ detail: 'Too many messages sent. Please wait a bit.' }, 429, request, env);
@@ -1353,7 +1392,9 @@ async function handleSendCustomerMessage(request: Request, env: Env): Promise<Re
 
   const phone = normalizePhone(typeof payload.phone === 'string' ? payload.phone : '');
   const customerName = typeof payload.customer_name === 'string' ? payload.customer_name.trim().slice(0, 80) : '';
-  const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+  const requestHuman = payload.request_human === true;
+  const rawMessage = typeof payload.message === 'string' ? payload.message.trim() : '';
+  const message = rawMessage || (requestHuman ? 'I would like to speak with a MANZOOR human team member.' : '');
   const internalOnly = payload.internal_only === true;
   const sessionToken = internalOnly ? INTERNAL_SESSION_TOKEN : sanitizeSessionToken(payload.session_token);
 
@@ -1368,19 +1409,162 @@ async function handleSendCustomerMessage(request: Request, env: Env): Promise<Re
   }
 
   const insert = await env.DB.prepare(
-    `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token)
-     VALUES (?, ?, 'customer', ?, 0, ?)`,
+    `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token, is_ai, needs_human)
+     VALUES (?, ?, 'customer', ?, 0, ?, 0, ?)`,
   )
-    .bind(phone, customerName, message, sessionToken)
+    .bind(phone, customerName, message, sessionToken, requestHuman ? 1 : 0)
     .run();
 
   const saved = await env.DB.prepare(
-    'SELECT id, phone, customer_name, sender, message, created_at FROM customer_messages WHERE id = ?',
+    'SELECT id, phone, customer_name, sender, message, is_ai, needs_human, created_at FROM customer_messages WHERE id = ?',
   )
     .bind(insert.meta.last_row_id)
-    .first();
+    .first<Record<string, unknown>>();
 
-  return jsonResponse(saved, 201, request, env, { 'Cache-Control': 'no-store' });
+  if (internalOnly) {
+    return jsonResponse(saved, 201, request, env, { 'Cache-Control': 'no-store' });
+  }
+
+  const settings = await getChatbotSettings(env.DB);
+  const botDisplayName = (settings.bot_name || DEFAULT_CHATBOT_SETTINGS.bot_name).trim().slice(0, 80);
+  const waitMessage = (settings.handoff_message || DEFAULT_CHATBOT_SETTINGS.handoff_message).trim();
+
+  // Direct customer request for a human specialist
+  if (requestHuman) {
+    await upsertThreadState(env.DB, phone, {
+      ai_paused: 1,
+      needs_human: 1,
+      handoff_reason: 'Customer requested human support',
+    });
+
+    const botInsert = await env.DB.prepare(
+      `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token, is_ai, needs_human)
+       VALUES (?, ?, 'admin', ?, 1, ?, 1, 1)`,
+    )
+      .bind(phone, botDisplayName, waitMessage, sessionToken)
+      .run();
+
+    const botReply = await env.DB.prepare(
+      'SELECT id, phone, customer_name, sender, message, is_ai, needs_human, created_at FROM customer_messages WHERE id = ?',
+    )
+      .bind(botInsert.meta.last_row_id)
+      .first<Record<string, unknown>>();
+
+    ctx.waitUntil(
+      notifyAdminChatHandoff(env, {
+        phone,
+        customerName,
+        customerMessage: message,
+        reason: 'Customer requested human support',
+      }),
+    );
+
+    return jsonResponse(
+      { ...saved, reply: botReply ?? null, handoff: true, ai_paused: true },
+      201,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const threadState = await getThreadState(env.DB, phone);
+  const resolvedKey = resolveGeminiApiKey(env, settings);
+
+  // Skip AI auto-reply if disabled, no API key set, or human already took over / waiting for human
+  if (!settings.enabled || !resolvedKey.key || threadState.ai_paused) {
+    return jsonResponse(
+      {
+        ...saved,
+        reply: null,
+        handoff: false,
+        ai_paused: Boolean(threadState.ai_paused),
+      },
+      201,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const historyLimit = Math.min(Math.max(settings.max_history_messages || 10, 2), 30);
+  const recentRows = await env.DB.prepare(
+    `SELECT sender, message
+     FROM (
+       SELECT id, sender, message, created_at
+       FROM customer_messages
+       WHERE phone = ? AND session_token = ? AND id != ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?
+     )
+     ORDER BY created_at ASC, id ASC`,
+  )
+    .bind(phone, sessionToken, insert.meta.last_row_id, historyLimit)
+    .all<ChatbotHistoryItem>();
+
+  const systemPrompt = await buildChatbotSystemPrompt(env.DB, settings, phone);
+  const aiResult = await callGeminiChat({
+    apiKey: resolvedKey.key,
+    preferredModel: settings.gemini_model || env.GEMINI_MODEL || 'gemini-2.5-flash',
+    systemPrompt,
+    history: recentRows.results ?? [],
+    userMessage: message,
+    fallbackWaitMessage: waitMessage,
+  });
+
+  const replyText = (aiResult.text || waitMessage).trim().slice(0, 2000);
+  const isHandoff = aiResult.handoff || !aiResult.ok;
+  const handoffReason = isHandoff
+    ? aiResult.handoffReason || (aiResult.ok ? 'Needs human specialist assistance' : 'AI service unavailable')
+    : '';
+
+  const botInsert = await env.DB.prepare(
+    `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token, is_ai, needs_human)
+     VALUES (?, ?, 'admin', ?, 1, ?, 1, ?)`,
+  )
+    .bind(phone, botDisplayName, replyText, sessionToken, isHandoff ? 1 : 0)
+    .run();
+
+  const botReply = await env.DB.prepare(
+    'SELECT id, phone, customer_name, sender, message, is_ai, needs_human, created_at FROM customer_messages WHERE id = ?',
+  )
+    .bind(botInsert.meta.last_row_id)
+    .first<Record<string, unknown>>();
+
+  if (isHandoff) {
+    await Promise.all([
+      env.DB.prepare('UPDATE customer_messages SET needs_human = 1 WHERE id = ?')
+        .bind(insert.meta.last_row_id)
+        .run(),
+      upsertThreadState(env.DB, phone, {
+        ai_paused: 1,
+        needs_human: 1,
+        handoff_reason: handoffReason,
+      }),
+    ]);
+
+    ctx.waitUntil(
+      notifyAdminChatHandoff(env, {
+        phone,
+        customerName,
+        customerMessage: message,
+        reason: handoffReason,
+      }),
+    );
+  }
+
+  return jsonResponse(
+    {
+      ...saved,
+      reply: botReply ?? null,
+      handoff: isHandoff,
+      ai_paused: isHandoff,
+    },
+    201,
+    request,
+    env,
+    { 'Cache-Control': 'no-store' },
+  );
 }
 
 async function handleCreateInquiry(request: Request, env: Env): Promise<Response> {
@@ -1589,6 +1773,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       `SELECT
         (SELECT COUNT(*) FROM customer_messages WHERE sender = 'customer' AND is_read_by_admin = 0) AS unread_messages,
         (SELECT COUNT(DISTINCT phone) FROM customer_messages) AS total_conversations,
+        (SELECT COUNT(*) FROM chat_thread_state WHERE needs_human = 1) AS handoff_conversations,
         (SELECT COUNT(*) FROM contact_inquiries WHERE status = 'new') AS new_inquiries`,
     ).first<Record<string, number>>(),
     env.DB.prepare(
@@ -1671,6 +1856,7 @@ async function handleAdminStats(request: Request, env: Env): Promise<Response> {
       communications: {
         unread_messages: commSummary?.unread_messages ?? 0,
         total_conversations: commSummary?.total_conversations ?? 0,
+        handoff_conversations: commSummary?.handoff_conversations ?? 0,
         new_inquiries: commSummary?.new_inquiries ?? 0,
       },
       channel_sales: channelSales.results ?? [],
@@ -2232,16 +2418,21 @@ async function handleAdminMessages(request: Request, env: Env, phoneParam?: stri
   if (request.method === 'GET' && !phoneParam) {
     const result = await env.DB.prepare(
       `SELECT
-        phone,
-        MAX(CASE WHEN customer_name != '' THEN customer_name ELSE NULL END) AS customer_name,
+        cm.phone,
+        MAX(CASE WHEN cm.sender = 'customer' AND cm.customer_name != '' THEN cm.customer_name ELSE NULL END) AS customer_name,
         COUNT(*) AS message_count,
-        SUM(CASE WHEN sender = 'customer' AND is_read_by_admin = 0 THEN 1 ELSE 0 END) AS unread_count,
-        MAX(created_at) AS last_at,
+        SUM(CASE WHEN cm.sender = 'customer' AND cm.is_read_by_admin = 0 THEN 1 ELSE 0 END) AS unread_count,
+        MAX(cm.created_at) AS last_at,
         (SELECT message FROM customer_messages cm2 WHERE cm2.phone = cm.phone ORDER BY cm2.created_at DESC, cm2.id DESC LIMIT 1) AS last_message,
-        (SELECT sender FROM customer_messages cm2 WHERE cm2.phone = cm.phone ORDER BY cm2.created_at DESC, cm2.id DESC LIMIT 1) AS last_sender
+        (SELECT sender FROM customer_messages cm2 WHERE cm2.phone = cm.phone ORDER BY cm2.created_at DESC, cm2.id DESC LIMIT 1) AS last_sender,
+        (SELECT is_ai FROM customer_messages cm2 WHERE cm2.phone = cm.phone ORDER BY cm2.created_at DESC, cm2.id DESC LIMIT 1) AS last_is_ai,
+        COALESCE(ts.ai_paused, 0) AS ai_paused,
+        COALESCE(ts.needs_human, 0) AS needs_human,
+        COALESCE(ts.handoff_reason, '') AS handoff_reason
        FROM customer_messages cm
-       GROUP BY phone
-       ORDER BY last_at DESC`,
+       LEFT JOIN chat_thread_state ts ON ts.phone = cm.phone
+       GROUP BY cm.phone
+       ORDER BY COALESCE(ts.needs_human, 0) DESC, last_at DESC`,
     ).all();
     return jsonResponse(result.results ?? [], 200, request, env);
   }
@@ -2254,15 +2445,31 @@ async function handleAdminMessages(request: Request, env: Env, phoneParam?: stri
       .bind(phone)
       .run();
 
-    const result = await env.DB.prepare(
-      `SELECT id, phone, customer_name, sender, message, is_read_by_admin, created_at
-       FROM customer_messages
-       WHERE phone = ?
-       ORDER BY created_at ASC, id ASC`,
-    )
-      .bind(phone)
-      .all();
-    return jsonResponse({ phone, messages: result.results ?? [] }, 200, request, env);
+    const [result, threadState] = await Promise.all([
+      env.DB.prepare(
+        `SELECT id, phone, customer_name, sender, message, is_read_by_admin, is_ai, needs_human, created_at
+         FROM customer_messages
+         WHERE phone = ?
+         ORDER BY created_at ASC, id ASC`,
+      )
+        .bind(phone)
+        .all(),
+      getThreadState(env.DB, phone),
+    ]);
+    return jsonResponse(
+      {
+        phone,
+        messages: result.results ?? [],
+        thread_state: {
+          ai_paused: Boolean(threadState.ai_paused),
+          needs_human: Boolean(threadState.needs_human),
+          handoff_reason: threadState.handoff_reason || '',
+        },
+      },
+      200,
+      request,
+      env,
+    );
   }
 
   if (request.method === 'POST') {
@@ -2278,24 +2485,36 @@ async function handleAdminMessages(request: Request, env: Env, phoneParam?: stri
       return jsonResponse({ detail: 'Provide a valid phone and reply message.' }, 400, request, env);
     }
 
-    const latestSession = await env.DB.prepare(
-      `SELECT session_token
-       FROM customer_messages
-       WHERE phone = ? AND sender = 'customer' AND session_token != '' AND session_token != ?
-       ORDER BY created_at DESC, id DESC
-       LIMIT 1`,
-    )
-      .bind(phone, INTERNAL_SESSION_TOKEN)
-      .first<{ session_token: string }>();
+    const [latestSession, settings, currentState] = await Promise.all([
+      env.DB.prepare(
+        `SELECT session_token
+         FROM customer_messages
+         WHERE phone = ? AND sender = 'customer' AND session_token != '' AND session_token != ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`,
+      )
+        .bind(phone, INTERNAL_SESSION_TOKEN)
+        .first<{ session_token: string }>(),
+      getChatbotSettings(env.DB),
+      getThreadState(env.DB, phone),
+    ]);
 
     const replySessionToken = latestSession?.session_token ?? INTERNAL_SESSION_TOKEN;
 
     const insert = await env.DB.prepare(
-      `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token)
-       VALUES (?, 'MANZOOR Concierge', 'admin', ?, 1, ?)`,
+      `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token, is_ai, needs_human)
+       VALUES (?, 'MANZOOR Concierge', 'admin', ?, 1, ?, 0, 0)`,
     )
       .bind(phone, message, replySessionToken)
       .run();
+
+    // Human replied: clear needs_human alert and pause AI if configured so human stays in control
+    const nextAiPaused = settings.auto_pause_on_admin_reply ? 1 : currentState.ai_paused;
+    await upsertThreadState(env.DB, phone, {
+      ai_paused: nextAiPaused,
+      needs_human: 0,
+      handoff_reason: '',
+    });
 
     const saved = await env.DB.prepare('SELECT * FROM customer_messages WHERE id = ?')
       .bind(insert.meta.last_row_id)
@@ -2304,6 +2523,242 @@ async function handleAdminMessages(request: Request, env: Env, phoneParam?: stri
   }
 
   return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminThreadState(request: Request, env: Env, phoneParam: string): Promise<Response> {
+  if (request.method !== 'PATCH' && request.method !== 'PUT') {
+    return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+  }
+  const phone = normalizePhone(phoneParam);
+  if (!isValidPhone(phone)) {
+    return jsonResponse({ detail: 'Invalid phone number.' }, 400, request, env);
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+  }
+
+  const current = await getThreadState(env.DB, phone);
+  const aiPaused = typeof payload.ai_paused === 'boolean' ? (payload.ai_paused ? 1 : 0) : current.ai_paused;
+  const needsHuman = typeof payload.needs_human === 'boolean' ? (payload.needs_human ? 1 : 0) : current.needs_human;
+  const handoffReason =
+    typeof payload.handoff_reason === 'string'
+      ? payload.handoff_reason
+      : needsHuman
+        ? current.handoff_reason
+        : '';
+
+  const updated = await upsertThreadState(env.DB, phone, {
+    ai_paused: aiPaused,
+    needs_human: needsHuman,
+    handoff_reason: handoffReason,
+  });
+
+  return jsonResponse(
+    {
+      phone,
+      ai_paused: Boolean(updated.ai_paused),
+      needs_human: Boolean(updated.needs_human),
+      handoff_reason: updated.handoff_reason || '',
+    },
+    200,
+    request,
+    env,
+  );
+}
+
+async function handleAdminChatbotSettings(request: Request, env: Env): Promise<Response> {
+  if (request.method === 'GET') {
+    const settings = await getChatbotSettings(env.DB);
+    return jsonResponse(formatAdminChatbotResponse(env, settings), 200, request, env, {
+      'Cache-Control': 'no-store',
+    });
+  }
+
+  if (request.method === 'PUT' || request.method === 'PATCH') {
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ detail: 'Invalid JSON body.' }, 400, request, env);
+    }
+
+    // Ensure default row exists before updating
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO chatbot_settings (key, welcome_message, persona_prompt, business_info, delivery_and_policy, payment_info, faq_knowledge, handoff_message, escalation_rules)
+       VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        DEFAULT_CHATBOT_SETTINGS.welcome_message,
+        DEFAULT_CHATBOT_SETTINGS.persona_prompt,
+        DEFAULT_CHATBOT_SETTINGS.business_info,
+        DEFAULT_CHATBOT_SETTINGS.delivery_and_policy,
+        DEFAULT_CHATBOT_SETTINGS.payment_info,
+        DEFAULT_CHATBOT_SETTINGS.faq_knowledge,
+        DEFAULT_CHATBOT_SETTINGS.handoff_message,
+        DEFAULT_CHATBOT_SETTINGS.escalation_rules,
+      )
+      .run();
+
+    const updates: string[] = [];
+    const values: unknown[] = [];
+
+    const textLimits: Record<string, number> = {
+      gemini_model: 80,
+      bot_name: 80,
+      welcome_message: 1000,
+      persona_prompt: 6000,
+      business_info: 4000,
+      delivery_and_policy: 4000,
+      payment_info: 4000,
+      faq_knowledge: 10000,
+      handoff_message: 1500,
+      escalation_rules: 4000,
+    };
+
+    for (const [field, maxLen] of Object.entries(textLimits)) {
+      if (field in payload && typeof payload[field] === 'string') {
+        updates.push(`${field} = ?`);
+        values.push(payload[field].trim().slice(0, maxLen));
+      }
+    }
+
+    if (payload.clear_api_key === true) {
+      updates.push('gemini_api_key = ?');
+      values.push('');
+    } else if (typeof payload.gemini_api_key === 'string' && payload.gemini_api_key.trim()) {
+      updates.push('gemini_api_key = ?');
+      values.push(payload.gemini_api_key.trim().slice(0, 256));
+    }
+
+    for (const boolField of ['enabled', 'include_live_catalog', 'auto_pause_on_admin_reply'] as const) {
+      if (boolField in payload && typeof payload[boolField] === 'boolean') {
+        updates.push(`${boolField} = ?`);
+        values.push(payload[boolField] ? 1 : 0);
+      }
+    }
+
+    if ('max_history_messages' in payload && typeof payload.max_history_messages === 'number') {
+      const clamped = Math.min(Math.max(Math.floor(payload.max_history_messages), 2), 30);
+      updates.push('max_history_messages = ?');
+      values.push(clamped);
+    }
+
+    if ('quick_replies' in payload && Array.isArray(payload.quick_replies)) {
+      const cleaned = payload.quick_replies
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0 && item.length <= 60)
+        .slice(0, 8);
+      updates.push('quick_replies_json = ?');
+      values.push(JSON.stringify(cleaned));
+    }
+
+    if (updates.length === 0) {
+      return jsonResponse({ detail: 'No editable chatbot settings provided.' }, 400, request, env);
+    }
+
+    updates.push(`updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`);
+    await env.DB.prepare(`UPDATE chatbot_settings SET ${updates.join(', ')} WHERE key = 'default'`)
+      .bind(...values)
+      .run();
+
+    const updated = await getChatbotSettings(env.DB);
+    return jsonResponse(formatAdminChatbotResponse(env, updated), 200, request, env, {
+      'Cache-Control': 'no-store',
+    });
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminChatbotTest(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'POST') {
+    return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+  }
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = (await request.json()) as Record<string, unknown>;
+  } catch {
+    // Allow empty body for basic connection test
+  }
+
+  const saved = await getChatbotSettings(env.DB);
+  const overrideKey = typeof payload.gemini_api_key === 'string' ? payload.gemini_api_key.trim() : '';
+  const mergedSettings = {
+    ...saved,
+    gemini_api_key: overrideKey || saved.gemini_api_key,
+    gemini_model:
+      typeof payload.gemini_model === 'string' && payload.gemini_model.trim()
+        ? payload.gemini_model.trim().slice(0, 80)
+        : saved.gemini_model,
+    persona_prompt: typeof payload.persona_prompt === 'string' ? payload.persona_prompt : saved.persona_prompt,
+    business_info: typeof payload.business_info === 'string' ? payload.business_info : saved.business_info,
+    delivery_and_policy:
+      typeof payload.delivery_and_policy === 'string' ? payload.delivery_and_policy : saved.delivery_and_policy,
+    payment_info: typeof payload.payment_info === 'string' ? payload.payment_info : saved.payment_info,
+    faq_knowledge: typeof payload.faq_knowledge === 'string' ? payload.faq_knowledge : saved.faq_knowledge,
+    handoff_message: typeof payload.handoff_message === 'string' ? payload.handoff_message : saved.handoff_message,
+    escalation_rules: typeof payload.escalation_rules === 'string' ? payload.escalation_rules : saved.escalation_rules,
+    include_live_catalog:
+      typeof payload.include_live_catalog === 'boolean'
+        ? payload.include_live_catalog
+          ? 1
+          : 0
+        : saved.include_live_catalog,
+  };
+
+  const resolvedKey = resolveGeminiApiKey(env, mergedSettings);
+  if (!resolvedKey.key) {
+    return jsonResponse(
+      {
+        ok: false,
+        reply: '',
+        handoff: false,
+        handoff_reason: '',
+        error: 'No Gemini API key configured yet. Paste your Gemini API key above and try again.',
+      },
+      200,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  const testMessage =
+    typeof payload.message === 'string' && payload.message.trim()
+      ? payload.message.trim().slice(0, 1000)
+      : 'Assalamu Alaikum! What handbags do you have and is delivery free in Dhaka?';
+
+  const systemPrompt = await buildChatbotSystemPrompt(env.DB, mergedSettings);
+  const result = await callGeminiChat({
+    apiKey: resolvedKey.key,
+    preferredModel: mergedSettings.gemini_model || env.GEMINI_MODEL || 'gemini-2.5-flash',
+    systemPrompt,
+    history: [],
+    userMessage: testMessage,
+    fallbackWaitMessage: mergedSettings.handoff_message || DEFAULT_CHATBOT_SETTINGS.handoff_message,
+  });
+
+  return jsonResponse(
+    {
+      ok: result.ok,
+      reply: result.text,
+      handoff: result.handoff,
+      handoff_reason: result.handoffReason,
+      endpoint_used: result.endpointUsed || '',
+      model_used: result.modelUsed || mergedSettings.gemini_model,
+      error: result.error || '',
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store' },
+  );
 }
 
 async function handleAdminInquiries(request: Request, env: Env, idParam?: string): Promise<Response> {
@@ -3203,9 +3658,12 @@ export default {
     if ((pathname === '/api/v1/orders/track' || pathname === '/api/v1/orders/track/') && request.method === 'GET') {
       return handleTrackOrder(request, env);
     }
+    if ((pathname === '/api/v1/chatbot/config' || pathname === '/api/v1/chatbot/config/') && request.method === 'GET') {
+      return handleGetPublicChatbotConfig(request, env);
+    }
     if (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/') {
       if (request.method === 'GET') return handleGetCustomerMessages(request, env);
-      if (request.method === 'POST') return handleSendCustomerMessage(request, env);
+      if (request.method === 'POST') return handleSendCustomerMessage(request, env, ctx);
     }
     if ((pathname === '/api/v1/inquiries' || pathname === '/api/v1/inquiries/') && request.method === 'POST') {
       return handleCreateInquiry(request, env);
@@ -3238,6 +3696,12 @@ export default {
         if (request.method === 'GET') return handleGetBrand(request, env, true);
         if (request.method === 'PUT' || request.method === 'PATCH') return handleAdminUpdateBrand(request, env);
       }
+      if (pathname === '/api/v1/admin/chatbot' || pathname === '/api/v1/admin/chatbot/') {
+        return handleAdminChatbotSettings(request, env);
+      }
+      if ((pathname === '/api/v1/admin/chatbot/test' || pathname === '/api/v1/admin/chatbot/test/') && request.method === 'POST') {
+        return handleAdminChatbotTest(request, env);
+      }
 
       if (pathname === '/api/v1/admin/categories' || pathname === '/api/v1/admin/categories/') {
         return handleAdminCategories(request, env);
@@ -3262,6 +3726,10 @@ export default {
       }
       if ((pathname === '/api/v1/admin/messages/reply' || pathname === '/api/v1/admin/messages/reply/') && request.method === 'POST') {
         return handleAdminMessages(request, env);
+      }
+      const msgStateMatch = pathname.match(/^\/api\/v1\/admin\/messages\/([^/]+)\/state\/?$/);
+      if (msgStateMatch) {
+        return handleAdminThreadState(request, env, decodeURIComponent(msgStateMatch[1]));
       }
       const msgPhoneMatch = pathname.match(/^\/api\/v1\/admin\/messages\/([^/]+)\/?$/);
       if (msgPhoneMatch && request.method === 'GET') {
