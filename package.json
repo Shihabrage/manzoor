@@ -17,7 +17,8 @@
     "cf:deploy": "npm run build && wrangler deploy",
     "cf:release": "npx wrangler d1 migrations apply manzoor-db --remote -y && npm run cf:deploy",
     "mcp:cloudflare": "mcp-remote https://mcp.cloudflare.com/mcp",
-    "verify": "npm run typecheck && npm run typecheck:worker && npm run build && npx wrangler d1 migrations apply manzoor-db --local -y && npx wrangler deploy --dry-run"
+    "verify": "npm run typecheck && npm run typecheck:worker && npm run build && npx wrangler d1 migrations apply manzoor-db --local -y && npx wrangler deploy --dry-run",
+    "live": "bash scripts/live-update.sh"
   },
   "dependencies": {
     "lucide-react": "^0.503.0",
