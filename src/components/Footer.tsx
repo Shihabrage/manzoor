@@ -119,7 +119,7 @@ export function Footer() {
       </div>
 
       <div className="border-t border-[#18382f] px-5 py-4 text-center text-[9px] uppercase tracking-[.16em] text-[#9ea79d]">
-        © {new Date().getFullYear()} MANZOOR · Rooted in Gulshan, Dhaka · Quietly Yours
+        © {new Date().getFullYear()} MANZOOR (ManzoorBD) · Rooted in Gulshan, Dhaka · Quietly Yours
       </div>
     </footer>
   );
