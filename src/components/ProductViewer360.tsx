@@ -6,6 +6,8 @@ import {
   Maximize2,
   Minimize2,
   MoveHorizontal,
+  Pause,
+  Play,
   Rotate3d,
   RotateCcw,
   Search,
@@ -71,11 +73,26 @@ export function ProductViewer360({
   onSelectImage,
 }: ProductViewer360Props) {
   const assets = useMemo(() => resolveProductInspectionAssets(product, gallery), [product, gallery]);
+  const defaultMode: ViewerMode = assets.has3DModel ? '3d' : assets.has360Photography ? '360' : 'gallery';
+  const defaultFrameIndex = useMemo(() => {
+    if (!assets.has360Photography) return 0;
+    const heroUrl = resolveMediaUrl(product.image);
+    const idx = assets.frames360.indexOf(heroUrl);
+    return idx >= 0 ? idx : 0;
+  }, [assets.has360Photography, assets.frames360, product.image]);
+  const defaultPerspective: PerspectiveKey = useMemo(() => {
+    const heroUrl = resolveMediaUrl(product.image);
+    const matched = PERSPECTIVE_SPECS.find((spec) => assets.perspectiveImages[spec.key] === heroUrl);
+    return matched?.key ?? 'front';
+  }, [assets.perspectiveImages, product.image]);
 
-  const [mode, setMode] = useState<ViewerMode>('gallery');
+  const [mode, setMode] = useState<ViewerMode>(defaultMode);
   const [modelFailed, setModelFailed] = useState(false);
-  const [activePerspective, setActivePerspective] = useState<PerspectiveKey>('front');
-  const [frameIndex, setFrameIndex] = useState(0);
+  const [activePerspective, setActivePerspective] = useState<PerspectiveKey>(defaultPerspective);
+  const [perspectiveOverrideUrl, setPerspectiveOverrideUrl] = useState<string | null>(null);
+  const [frameIndex, setFrameIndex] = useState(defaultFrameIndex);
+  const [autoSpin, setAutoSpin] = useState<boolean>(defaultMode === '360');
+  const [isStageHovered, setIsStageHovered] = useState(false);
 
   // Zoom & Pan state (for 2D photography modes)
   const [zoom, setZoom] = useState(1);
@@ -146,12 +163,14 @@ export function ProductViewer360({
   const hasRealPerspectives = canUse3D || assets.availablePerspectives.length > 1;
   const total360Frames = assets.frames360.length;
 
-  // Reset cleanly whenever product changes
+  // Automatically turn on 3D or 360° inspection whenever a product with those assets loads
   useEffect(() => {
-    setMode('gallery');
+    setMode(defaultMode);
     setModelFailed(false);
-    setActivePerspective('front');
-    setFrameIndex(0);
+    setActivePerspective(defaultPerspective);
+    setPerspectiveOverrideUrl(null);
+    setFrameIndex(defaultFrameIndex);
+    setAutoSpin(defaultMode === '360');
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setHasRotated360(false);
@@ -159,9 +178,9 @@ export function ProductViewer360({
     setSequenceLoaded(false);
     setLoadProgress(null);
     setLoupe((prev) => (prev.visible ? { ...prev, visible: false } : prev));
-  }, [product.slug]);
+  }, [product.slug, defaultMode, defaultFrameIndex, defaultPerspective]);
 
-  // Lazy-load 360° photography frames progressively ONLY when customer activates 360° mode
+  // Lazy-load 360° photography frames progressively once 360° mode is active
   useEffect(() => {
     if (mode !== '360' || !canUse360 || sequenceLoaded) return;
     const controller = new AbortController();
@@ -183,6 +202,27 @@ export function ProductViewer360({
 
     return () => controller.abort();
   }, [mode, canUse360, sequenceLoaded, assets.frames360, total360Frames]);
+
+  // Gentle automatic turntable rotation in 360° mode (pauses immediately on hover, drag, zoom, or dedicated top/bottom view)
+  useEffect(() => {
+    if (
+      !autoSpin ||
+      mode !== '360' ||
+      !canUse360 ||
+      !sequenceLoaded ||
+      isDragging ||
+      isStageHovered ||
+      zoom > 1.01 ||
+      Boolean(perspectiveOverrideUrl)
+    ) {
+      return;
+    }
+    const intervalMs = total360Frames >= 24 ? Math.max(70, Math.round(4200 / total360Frames)) : 850;
+    const timer = window.setInterval(() => {
+      setFrameIndex((i) => (i + 1) % total360Frames);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [autoSpin, mode, canUse360, sequenceLoaded, isDragging, isStageHovered, zoom, perspectiveOverrideUrl, total360Frames]);
 
   // Always preload adjacent frames (±3) whenever active 360° frame index changes
   useEffect(() => {
@@ -289,6 +329,7 @@ export function ProductViewer360({
 
   const activate360Or3D = useCallback(() => {
     setUnavailableHint(false);
+    setPerspectiveOverrideUrl(null);
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setLoupe((prev) => (prev.visible ? { ...prev, visible: false } : prev));
@@ -298,7 +339,11 @@ export function ProductViewer360({
       return;
     }
     if (canUse360) {
-      setMode((curr) => (curr === '360' ? 'gallery' : '360'));
+      setMode((curr) => {
+        const next = curr === '360' ? 'gallery' : '360';
+        setAutoSpin(next === '360');
+        return next;
+      });
       return;
     }
     // Honest graceful fallback when product does not yet have 360° frames or a 3D model
@@ -307,41 +352,62 @@ export function ProductViewer360({
 
   const switchToGallery = useCallback(() => {
     setMode('gallery');
+    setAutoSpin(false);
+    setPerspectiveOverrideUrl(null);
     setUnavailableHint(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setActivePerspective('front');
-  }, []);
+    setActivePerspective(defaultPerspective);
+  }, [defaultPerspective]);
 
   const selectPerspective = useCallback(
     (key: PerspectiveKey) => {
       setActivePerspective(key);
+      setAutoSpin(false);
       setUnavailableHint(false);
       setZoom(1);
       setPan({ x: 0, y: 0 });
       if (canUse3D) {
         setMode('3d');
-      } else if (assets.perspectiveImages[key]) {
+        setPerspectiveOverrideUrl(null);
+        return;
+      }
+      const targetUrl = assets.perspectiveImages[key];
+      if (!targetUrl) return;
+      if (canUse360) {
+        const matchedFrameIdx = assets.frames360.indexOf(targetUrl);
+        setMode('360');
+        if (matchedFrameIdx >= 0) {
+          setPerspectiveOverrideUrl(null);
+          setFrameIndex(matchedFrameIdx);
+        } else {
+          // Dedicated overhead Top or base Bottom photograph
+          setPerspectiveOverrideUrl(targetUrl);
+        }
+      } else {
         setMode('gallery');
-        onSelectImage(assets.perspectiveImages[key]!);
+        setPerspectiveOverrideUrl(null);
+        onSelectImage(targetUrl);
       }
     },
-    [canUse3D, assets.perspectiveImages, onSelectImage],
+    [canUse3D, canUse360, assets.perspectiveImages, assets.frames360, onSelectImage],
   );
 
   const resetView = useCallback(() => {
     setSmoothTransition(true);
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setActivePerspective('front');
-    setFrameIndex(0);
+    setActivePerspective(defaultPerspective);
+    setPerspectiveOverrideUrl(null);
+    setFrameIndex(defaultFrameIndex);
+    setAutoSpin(false);
     setUnavailableHint(false);
     if (mode === '3d') {
       setModelResetSignal((n) => n + 1);
     } else if (gallery[0]) {
       onSelectImage(gallery[0]);
     }
-  }, [mode, gallery, onSelectImage]);
+  }, [mode, gallery, onSelectImage, defaultFrameIndex, defaultPerspective]);
 
   const toggleFullscreen = useCallback(async () => {
     setLoupe((prev) => (prev.visible ? { ...prev, visible: false } : prev));
@@ -466,7 +532,7 @@ export function ProductViewer360({
       }
     }
 
-    const canDragNow = zoom > 1.01 || (mode === '360' && canUse360);
+    const canDragNow = zoom > 1.01 || canUse360;
     if (!canDragNow) return;
 
     dragStateRef.current = {
@@ -479,6 +545,7 @@ export function ProductViewer360({
       startPanY: pan.y,
       startFrame: frameIndex,
     };
+    setAutoSpin(false);
     setSmoothTransition(false);
     setLoupe((prev) => (prev.visible ? { ...prev, visible: false } : prev));
     try {
@@ -557,7 +624,9 @@ export function ProductViewer360({
     }
 
     // Smooth continuous horizontal 360° frame rotation (when genuine 360° frames exist)
-    if (mode === '360' && canUse360) {
+    if (canUse360 && Math.abs(dx) > 4) {
+      if (mode !== '360') setMode('360');
+      if (perspectiveOverrideUrl) setPerspectiveOverrideUrl(null);
       setHasRotated360(true);
       const fullTurnPx = Math.max(240, stageRect.width * 0.85);
       const frameDelta = Math.round((dx / fullTurnPx) * total360Frames);
@@ -585,7 +654,14 @@ export function ProductViewer360({
     }
   };
 
+  const handlePointerEnter = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') {
+      setIsStageHovered(true);
+    }
+  };
+
   const handlePointerLeave = () => {
+    setIsStageHovered(false);
     setLoupe((prev) => (prev.visible ? { ...prev, visible: false } : prev));
   };
 
@@ -593,6 +669,7 @@ export function ProductViewer360({
     if (mode === '3d') return;
     const targetEl = e.target as HTMLElement;
     if (targetEl.closest('button, a, input, [data-viewer-control="true"]')) return;
+    setAutoSpin(false);
     const rect = e.currentTarget.getBoundingClientRect();
     const pctX = ((e.clientX - rect.left) / rect.width) * 100;
     const pctY = ((e.clientY - rect.top) / rect.height) * 100;
@@ -601,9 +678,10 @@ export function ProductViewer360({
   };
 
   const displayedSrc =
-    mode === '360' && canUse360
+    perspectiveOverrideUrl ??
+    (mode === '360' && canUse360
       ? assets.frames360[frameIndex] || resolveMediaUrl(product.image)
-      : resolveMediaUrl(activeImage || product.image);
+      : resolveMediaUrl(activeImage || product.image));
 
   const stageCursor =
     mode === '3d'
@@ -657,6 +735,7 @@ export function ProductViewer360({
         tabIndex={0}
         role="region"
         aria-label={`${product.name} interactive product viewer`}
+        onPointerEnter={handlePointerEnter}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
@@ -911,6 +990,22 @@ export function ProductViewer360({
               <Rotate3d size={13} />
               <span>{canUse3D ? '360° · 3D' : '360°'}</span>
             </button>
+
+            {mode === '360' && canUse360 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPerspectiveOverrideUrl(null);
+                  if (zoom > 1.01) applyZoom(1);
+                  setAutoSpin((s) => !s);
+                }}
+                aria-label={autoSpin ? 'Pause 360 degree auto-rotation' : 'Play 360 degree auto-rotation'}
+                title={autoSpin ? 'Pause Auto-Spin' : 'Auto-Spin 360°'}
+                className="grid h-8 w-8 place-items-center border border-[#274c40] bg-[#07261f] text-[#e3c88f] transition hover:border-[#d3b46e]"
+              >
+                {autoSpin ? <Pause size={12} /> : <Play size={12} />}
+              </button>
+            )}
           </div>
 
           {/* Precision Inspection Controls: Zoom In, Zoom Out, Reset, Fullscreen */}
@@ -965,7 +1060,10 @@ export function ProductViewer360({
         {hasRealPerspectives && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#1d3c32] pt-2.5">
             {PERSPECTIVE_SPECS.filter((spec) => assets.availablePerspectives.includes(spec.key)).map((spec) => {
-              const isSelected = activePerspective === spec.key && (mode === '3d' || Boolean(assets.perspectiveImages[spec.key]));
+              const isSelected =
+                mode === '3d'
+                  ? activePerspective === spec.key
+                  : assets.perspectiveImages[spec.key] === displayedSrc;
               return (
                 <button
                   key={spec.key}
@@ -989,23 +1087,32 @@ export function ProductViewer360({
       {!isFullscreen && gallery.length > 1 && (
         <div className="mt-3.5 flex gap-2.5 overflow-x-auto pb-1">
           {gallery.map((imgUrl, idx) => {
-            const isSelected = mode === 'gallery' && (activeImage || product.image) === imgUrl;
+            const resolvedThumb = resolveMediaUrl(imgUrl);
+            const isSelected = displayedSrc === resolvedThumb;
             return (
               <button
                 key={`${imgUrl}-${idx}`}
                 type="button"
                 onClick={() => {
-                  setMode('gallery');
+                  setAutoSpin(false);
+                  setPerspectiveOverrideUrl(null);
+                  const matchedIdx = canUse360 ? assets.frames360.indexOf(resolvedThumb) : -1;
+                  if (matchedIdx >= 0) {
+                    setMode('360');
+                    setFrameIndex(matchedIdx);
+                  } else {
+                    setMode('gallery');
+                    onSelectImage(imgUrl);
+                  }
                   setZoom(1);
                   setPan({ x: 0, y: 0 });
-                  onSelectImage(imgUrl);
                 }}
                 className={`h-24 w-20 shrink-0 overflow-hidden border transition ${
                   isSelected ? 'border-[#d3b46e]' : 'border-[#24483d] opacity-70 hover:opacity-100'
                 }`}
               >
                 <img
-                  src={resolveMediaUrl(imgUrl)}
+                  src={resolvedThumb}
                   alt={`${product.name} view ${idx + 1}`}
                   loading="lazy"
                   className="h-full w-full object-cover"

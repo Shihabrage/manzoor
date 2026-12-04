@@ -43,7 +43,29 @@ export type StaticInspectionManifestEntry = {
  * Database/API fields (`product.frames_360`, `product.perspective_images`, `product.model_3d_url`)
  * always take precedence when populated.
  */
-export const STATIC_PRODUCT_INSPECTION_ASSETS: Record<string, StaticInspectionManifestEntry> = {};
+export const STATIC_PRODUCT_INSPECTION_ASSETS: Record<string, StaticInspectionManifestEntry> = {
+  'gulshan-ivory-top-handle-satchel': {
+    frames360: [
+      '/360/gulshan-ivory-top-handle-satchel/frame-01.webp',
+      '/images/products/bag-ivory-satchel.webp',
+      '/360/gulshan-ivory-top-handle-satchel/frame-03.webp',
+      '/360/gulshan-ivory-top-handle-satchel/frame-04.webp',
+      '/360/gulshan-ivory-top-handle-satchel/frame-05.webp',
+      '/360/gulshan-ivory-top-handle-satchel/frame-06.webp',
+      '/360/gulshan-ivory-top-handle-satchel/frame-07.webp',
+      '/360/gulshan-ivory-top-handle-satchel/frame-08.webp',
+    ],
+    perspectiveImages: {
+      front: '/360/gulshan-ivory-top-handle-satchel/frame-01.webp',
+      three_quarter: '/images/products/bag-ivory-satchel.webp',
+      right: '/360/gulshan-ivory-top-handle-satchel/frame-03.webp',
+      back: '/360/gulshan-ivory-top-handle-satchel/frame-05.webp',
+      left: '/360/gulshan-ivory-top-handle-satchel/frame-07.webp',
+      top: '/360/gulshan-ivory-top-handle-satchel/top.webp',
+      bottom: '/360/gulshan-ivory-top-handle-satchel/bottom.webp',
+    },
+  },
+};
 
 /** Helper for generating sequential frame URLs (e.g. 24, 36, 48, or 72 frames) */
 export function buildSequentialFrameUrls(
