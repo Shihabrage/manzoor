@@ -484,7 +484,12 @@ function jsonResponse(
 
 function isValidImageReference(value: string): boolean {
   if (!value || value.length > 500 || value.startsWith('//')) return false;
-  return value.startsWith('/images/') || value.startsWith('/media/') || value.startsWith('https://');
+  return (
+    value.startsWith('/images/') ||
+    value.startsWith('/360/') ||
+    value.startsWith('/media/') ||
+    value.startsWith('https://')
+  );
 }
 
 function sanitizeMediaKey(rawKey: string): string | null {
