@@ -1,10 +1,16 @@
 import { ArrowLeft, CheckCircle2, Copy, CreditCard, Globe, Mail, Send, ShieldCheck, Truck } from 'lucide-react';
 import { useState, type FormEvent, type MouseEvent } from 'react';
+import { usePageMeta } from '@/lib/seo';
 import { createOrder, formatBDT, resolveMediaUrl, sendCustomerMessage, type OrderRecord } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function CheckoutPage() {
   const { navigate, brand, cart, cartSubtotal, clearCart, refreshCatalog, showToast } = useStore();
+  usePageMeta({
+    title: 'Checkout | MANZOOR',
+    description: 'Complimentary white-glove delivery across Bangladesh and worldwide insured shipping from MANZOOR.',
+    canonicalPath: '/checkout',
+  });
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -91,6 +97,7 @@ export function CheckoutPage() {
         phone: customerPhone.trim(),
         customer_name: customerName.trim(),
         message: msg,
+        internal_only: true,
       });
       setBankRequested(true);
       showToast('Bank account request sent to MANZOOR Admin');
@@ -586,11 +593,29 @@ export function CheckoutPage() {
             ))}
           </ul>
 
-          <div className="mt-5 space-y-2 text-xs">
+          <div className="mt-5 space-y-2.5 text-xs">
+            <div className="flex justify-between text-[#c8cec5]">
+              <span>Subtotal</span>
+              <span>{formatBDT(cartSubtotal)}</span>
+            </div>
+            <div className="flex justify-between text-[#c8cec5]">
+              <span>{deliveryZone === 'international' ? 'Worldwide Shipping' : 'White-Glove Delivery'}</span>
+              <span className="text-[#d3b46e]">{deliveryZone === 'international' ? 'Concierge Quote' : 'Complimentary'}</span>
+            </div>
             <div className="flex justify-between border-t border-[#24483d] pt-3 text-base font-semibold text-[#e3c88f]">
               <span>Total</span>
               <span>{formatBDT(grandTotal)}</span>
             </div>
+            <p className="pt-2 text-[11px] leading-relaxed text-[#9ea79d]">
+              Includes open-box inspection on Dhaka deliveries, signature keepsake packaging, and 7-day exchange privilege.{' '}
+              <a
+                href="/shipping-returns"
+                onClick={(e) => go(e, '/shipping-returns')}
+                className="text-[#d3b46e] underline-offset-4 hover:underline"
+              >
+                Delivery &amp; Care Details
+              </a>
+            </p>
           </div>
         </aside>
       </div>

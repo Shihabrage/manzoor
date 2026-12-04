@@ -4,9 +4,25 @@ import { getCustomerMessages, sendCustomerMessage, type ChatMessage } from '@/li
 
 const PHONE_KEY = 'manzoor_chat_phone_v1';
 const NAME_KEY = 'manzoor_chat_name_v1';
+const SESSION_KEY = 'manzoor_chat_session_v1';
+
+function getOrCreateSessionToken(): string {
+  try {
+    const existing = localStorage.getItem(SESSION_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{16,80}$/.test(existing)) return existing;
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    const created = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(SESSION_KEY, created);
+    return created;
+  } catch {
+    return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
 
 export function LiveChatWidget() {
   const [open, setOpen] = useState(false);
+  const [sessionToken] = useState<string>(() => getOrCreateSessionToken());
   const [phoneInput, setPhoneInput] = useState(() => localStorage.getItem(PHONE_KEY) || '');
   const [nameInput, setNameInput] = useState(() => localStorage.getItem(NAME_KEY) || '');
   const [activePhone, setActivePhone] = useState(() => localStorage.getItem(PHONE_KEY) || '');
@@ -17,23 +33,26 @@ export function LiveChatWidget() {
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  const loadHistory = useCallback(async (phone: string, silent = false) => {
-    if (!silent) setLoading(true);
-    setError('');
-    try {
-      const res = await getCustomerMessages(phone);
-      setActivePhone(res.phone);
-      setPhoneInput(res.phone);
-      setMessages(res.messages);
-      localStorage.setItem(PHONE_KEY, res.phone);
-    } catch (err) {
-      if (!silent) {
-        setError(err instanceof Error ? err.message : 'Could not load messages.');
+  const loadHistory = useCallback(
+    async (phone: string, silent = false) => {
+      if (!silent) setLoading(true);
+      setError('');
+      try {
+        const res = await getCustomerMessages(phone, sessionToken);
+        setActivePhone(res.phone);
+        setPhoneInput(res.phone);
+        setMessages(res.messages);
+        localStorage.setItem(PHONE_KEY, res.phone);
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : 'Could not load messages.');
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
+    },
+    [sessionToken],
+  );
 
   useEffect(() => {
     if (open && activePhone) {
@@ -77,6 +96,7 @@ export function LiveChatWidget() {
         phone: activePhone,
         customer_name: nameInput.trim(),
         message: draft.trim(),
+        session_token: sessionToken,
       });
       setMessages((prev) => [...prev, saved]);
       setDraft('');
@@ -100,13 +120,13 @@ export function LiveChatWidget() {
         <div
           className="mb-3 flex h-[470px] w-[min(92vw,370px)] flex-col overflow-hidden border border-[#d3b46e]/60 bg-[#05241d] text-[#f3eddf] shadow-2xl"
           role="dialog"
-          aria-label="MANZOOR Live Messages"
+          aria-label="MANZOOR Concierge Messages"
         >
           <div className="flex items-center justify-between border-b border-[#24483d] bg-[#031c17] px-4 py-3.5">
             <div>
               <p className="serif text-lg leading-none text-[#f3eddf]">MANZOOR Concierge</p>
               <p className="mt-1 text-[10px] text-[#c5c3b6]">
-                {activePhone ? `Chatting as ${activePhone}` : 'Enter your phone to load past messages'}
+                {activePhone ? `Private session · ${activePhone}` : 'Direct Dhaka Atelier Concierge'}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -134,10 +154,10 @@ export function LiveChatWidget() {
           {!activePhone ? (
             <form onSubmit={handleConnectPhone} className="flex flex-1 flex-col justify-center gap-4 p-5">
               <div>
-                <p className="mono text-[9px] uppercase tracking-[.16em] text-[#d0ae68]">Direct Support · সরাসরি বার্তা</p>
-                <h3 className="serif mt-1.5 text-2xl">Start or resume a conversation</h3>
+                <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Private Concierge · সরাসরি বার্তা</p>
+                <h3 className="serif mt-1.5 text-2xl">Speak with our Dhaka Atelier</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#b8b8ac]">
-                  Enter your mobile number to load any previous messages and chat directly with the MANZOOR team.
+                  Enter your mobile number to start a private conversation with our concierge team.
                 </p>
               </div>
 
@@ -174,13 +194,13 @@ export function LiveChatWidget() {
                 disabled={loading}
                 className="border border-[#d3b46e] bg-[#d3b46e] px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[.16em] text-[#031c17] transition hover:bg-[#e2c47f] disabled:opacity-60"
               >
-                {loading ? 'Loading messages…' : 'Load / Start Chat'}
+                {loading ? 'Connecting…' : 'Start Private Chat'}
               </button>
             </form>
           ) : (
             <>
               <div className="flex items-center justify-between border-b border-[#1d3f35] bg-[#082f26] px-4 py-1.5 text-[10px] text-[#b8b8ac]">
-                <span>History for {activePhone}</span>
+                <span>Private session · {activePhone}</span>
                 <button type="button" onClick={switchNumber} className="text-[#d0ae68] underline hover:text-[#f1e7d2]">
                   Change number
                 </button>

@@ -1,6 +1,7 @@
 import { ChevronRight, Search } from 'lucide-react';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
+import { usePageMeta } from '@/lib/seo';
 import { getProducts, type Product } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
@@ -15,6 +16,18 @@ export function CategoryPage({ categorySlug }: { categorySlug: string }) {
   const isAll = normalized === 'all';
   const activeCategory = isAll ? undefined : categories.find((cat) => cat.slug.toLowerCase() === normalized);
   const isUnknownCategory = !isAll && !catalogLoading && categories.length > 0 && !activeCategory;
+
+  usePageMeta({
+    title: isAll
+      ? 'All Creations — Luxury Handbags, Jewelry & Jamdani Silk | MANZOOR'
+      : activeCategory
+        ? `${activeCategory.name} — MANZOOR Dhaka Atelier`
+        : 'Collection Archive | MANZOOR',
+    description: isAll
+      ? 'Explore every piece in our curated Dhaka collection—crafted in small batches from heirloom materials with complimentary lifetime atelier care.'
+      : activeCategory?.description || 'Explore curated luxury creations crafted by MANZOOR Dhaka Atelier.',
+    canonicalPath: `/product/${normalized}`,
+  });
 
   // Canonicalize category URL casing/whitespace
   useEffect(() => {

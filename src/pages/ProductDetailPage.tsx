@@ -1,7 +1,15 @@
-import { ArrowLeft, Check, ChevronRight, Heart, Minus, Plus, ShieldCheck, ShoppingBag, Sparkles, Truck } from 'lucide-react';
-import { useEffect, useState, type MouseEvent } from 'react';
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight, Heart, Minus, Plus, ShieldCheck, ShoppingBag, Sparkles, Truck } from 'lucide-react';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
-import { formatBDT, getProductDetail, resolveMediaUrl, type Product, type ProductDetailResponse } from '@/lib/store-api';
+import { usePageMeta } from '@/lib/seo';
+import {
+  formatBDT,
+  formatWhatsAppUrl,
+  getProductDetail,
+  resolveMediaUrl,
+  type Product,
+  type ProductDetailResponse,
+} from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug: string; productSlug: string }) {
@@ -58,6 +66,60 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
     };
   }, [requestedCategory, productSlug]);
 
+  const productJsonLd = useMemo(() => {
+    if (!data?.product) return null;
+    const p = data.product;
+    const origin = 'https://manzoorbd.com';
+    const absImage = /^https?:\/\//i.test(p.image) ? p.image : `${origin}${p.image}`;
+    return {
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'Product',
+          name: p.name,
+          description: p.description,
+          sku: p.sku,
+          image: [absImage],
+          brand: { '@type': 'Brand', name: 'MANZOOR' },
+          category: p.category_name,
+          material: p.material || undefined,
+          offers: {
+            '@type': 'Offer',
+            url: `${origin}/product/${p.category_slug}/${p.slug}`,
+            priceCurrency: 'BDT',
+            price: p.price,
+            availability: p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+            seller: { '@type': 'Organization', name: 'MANZOOR' },
+          },
+        },
+        {
+          '@type': 'BreadcrumbList',
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+            { '@type': 'ListItem', position: 2, name: p.category_name, item: `${origin}/product/${p.category_slug}` },
+            {
+              '@type': 'ListItem',
+              position: 3,
+              name: p.name,
+              item: `${origin}/product/${p.category_slug}/${p.slug}`,
+            },
+          ],
+        },
+      ],
+    };
+  }, [data]);
+
+  usePageMeta({
+    title: data?.product ? `${data.product.name} — ${formatBDT(data.product.price)} | MANZOOR` : 'MANZOOR Dhaka Atelier',
+    description:
+      data?.product?.description?.slice(0, 165) ||
+      'Heirloom handcrafted luxury creations from MANZOOR Dhaka Atelier.',
+    canonicalPath: data?.product
+      ? `/product/${data.product.category_slug}/${data.product.slug}`
+      : `/product/${requestedCategory}/${productSlug}`,
+    jsonLd: productJsonLd,
+  });
+
   function go(event: MouseEvent<HTMLAnchorElement>, to: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -112,6 +174,16 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
   const gallery = product.gallery.length ? product.gallery : [product.image];
   const wishlisted = isWishlisted(product.slug);
   const outOfStock = product.stock <= 0;
+  const isLimited = product.stock > 0 && product.stock <= 3;
+  const availabilityLabel = outOfStock
+    ? 'Currently Reserved'
+    : isLimited
+      ? `Limited Edition · Only ${product.stock} Remaining`
+      : 'Available in Dhaka Atelier';
+  const privateViewingUrl = formatWhatsAppUrl(
+    brand.whatsapp_number || brand.contact_phone,
+    `Assalamu Alaikum MANZOOR Atelier, I would like to arrange a private viewing (Banani studio or live WhatsApp video) for ${product.name} (${formatBDT(product.price)}).`,
+  );
   const relatedProducts = data.related_products.filter(
     (rel) => rel.category_slug.trim().toLowerCase() === product.category_slug.trim().toLowerCase() && rel.slug !== product.slug,
   );
@@ -179,11 +251,11 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
             <a
               href={`/product/${product.category_slug}`}
               onClick={(e) => go(e, `/product/${product.category_slug}`)}
-              className="mono text-[10px] uppercase tracking-[.18em] text-[#d0ae68] hover:underline"
+              className="mono text-[10px] uppercase tracking-[.2em] text-[#d0ae68] hover:underline"
             >
               {product.category_name}
             </a>
-            <span className="mono text-[10px] text-[#8d9c92]">SKU: {product.sku}</span>
+            <span className="font-mono text-[10px] text-[#8d9c92]">SKU: {product.sku}</span>
           </div>
 
           <h1 className="serif mt-2 text-[38px] leading-[1.02] tracking-[-.03em] sm:text-[52px]">
@@ -193,16 +265,16 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
 
           <div className="mt-5 flex flex-wrap items-baseline gap-3 border-y border-[#24483d] py-4">
             <span className="text-2xl font-semibold text-[#f3eddf]">{formatBDT(product.price)}</span>
-            <span className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">
+            <span className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">
               Atelier Direct · Heirloom Value
             </span>
             <span
               className={`ml-auto inline-flex items-center gap-1 text-[10px] uppercase tracking-[.14em] ${
-                outOfStock ? 'text-[#f0a69b]' : 'text-[#b9d9ba]'
+                outOfStock ? 'text-[#f0a69b]' : isLimited ? 'text-[#e3c88f]' : 'text-[#b9d9ba]'
               }`}
             >
               {!outOfStock && <Check size={13} />}
-              {outOfStock ? 'Currently Sold Out' : `In Stock (${product.stock} available)`}
+              {availabilityLabel}
             </span>
           </div>
 
@@ -212,18 +284,18 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
           <dl className="mt-6 grid gap-4 border border-[#24483d] bg-[#082f26] p-4 text-xs sm:grid-cols-2">
             {product.material && (
               <div>
-                <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Heirloom Material &amp; Craft</dt>
+                <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Heirloom Material &amp; Craft</dt>
                 <dd className="mt-1 leading-relaxed text-[#e8e3d8]">{product.material}</dd>
               </div>
             )}
             {product.dimensions && (
               <div>
-                <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Dimensions</dt>
+                <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Dimensions</dt>
                 <dd className="mt-1 leading-relaxed text-[#e8e3d8]">{product.dimensions}</dd>
               </div>
             )}
             <div className="border-t border-[#24483d] pt-3 sm:col-span-2">
-              <dt className="mono text-[9px] uppercase tracking-[.15em] text-[#d0ae68]">Lifetime Atelier Care</dt>
+              <dt className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Lifetime Atelier Care</dt>
               <dd className="mt-1 leading-relaxed text-[#d0cbbb]">
                 Every MANZOOR piece is crafted for permanence and arrives in archival presentation packaging with complimentary lifetime conditioning, hardware or finish care, and preservation guidance from our Dhaka atelier.
               </dd>
@@ -261,7 +333,7 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
               className="inline-flex h-12 flex-1 items-center justify-center gap-2 border border-[#d3b46e] bg-[#d3b46e] px-6 text-[10px] font-semibold uppercase tracking-[.16em] text-[#031c17] transition hover:bg-[#e2c47f] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ShoppingBag size={15} />
-              {outOfStock ? 'Sold Out' : 'Add to Bag'}
+              {outOfStock ? 'Currently Reserved' : 'Add to Bag'}
             </button>
 
             <button
@@ -291,18 +363,36 @@ export function ProductDetailPage({ categorySlug, productSlug }: { categorySlug:
             </button>
           )}
 
+          {privateViewingUrl && (
+            <a
+              href={privateViewingUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 border border-[#315348] bg-[#041f19] text-[10px] font-medium uppercase tracking-[.16em] text-[#d0cbbb] transition hover:border-[#d3b46e] hover:text-[#e3c88f]"
+            >
+              Book a Private Viewing · Banani Studio or Live Video
+              <ArrowUpRight size={13} />
+            </a>
+          )}
+
           {/* Delivery, Care & Payment Info */}
           <div className="mt-7 space-y-2.5 border-t border-[#24483d] pt-5 text-xs text-[#c5c3b6]">
             <div className="flex items-start gap-2.5">
               <Sparkles size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
               <span>
-                <strong className="text-[#f3eddf]">Complimentary Lifetime Atelier Care</strong> &amp; archival dust bag / keepsake presentation.
+                <strong className="text-[#f3eddf]">Complimentary Lifetime Atelier Care</strong> &amp; archival dust bag / keepsake presentation.{' '}
+                <a href="/care" onClick={(e) => go(e, '/care')} className="text-[#d0ae68] underline hover:text-white">
+                  Care guide
+                </a>
               </span>
             </div>
             <div className="flex items-start gap-2.5">
               <Truck size={15} className="mt-0.5 shrink-0 text-[#d0ae68]" />
               <span>
-                <strong className="text-[#f3eddf]">National and International Delivery</strong> available.
+                <strong className="text-[#f3eddf]">Complimentary White-Glove Delivery in Bangladesh</strong> &amp; insured worldwide shipping.{' '}
+                <a href="/shipping-returns" onClick={(e) => go(e, '/shipping-returns')} className="text-[#d0ae68] underline hover:text-white">
+                  Delivery &amp; exchange
+                </a>
               </span>
             </div>
             <div className="flex items-start gap-2.5">

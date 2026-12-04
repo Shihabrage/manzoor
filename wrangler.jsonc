@@ -13,7 +13,7 @@
     "directory": "./dist/public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/media/*", "/health", "/health/"]
+    "run_worker_first": ["/api/*", "/media/*", "/health", "/health/", "/sitemap.xml", "/product/*"]
   },
   "vars": {
     // Optional: set to your R2 custom public domain (e.g. "https://media.manzoorbd.com")

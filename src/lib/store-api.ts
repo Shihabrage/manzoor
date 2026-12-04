@@ -248,7 +248,7 @@ export const AVAILABLE_PRODUCT_IMAGES = [
 
 export const DEFAULT_BRAND_CONTENT: BrandContent = {
   key: 'home',
-  announcement: 'National & International Delivery · COD, bKash & International Payment',
+  announcement: 'Complimentary White-Glove Delivery in Bangladesh · Worldwide Shipping · Lifetime Atelier Care',
   bangla_tagline: 'ঢাকা, বাংলাদেশ · যত্নে গড়া আভিজাত্য',
   hero_eyebrow: 'The MANZOOR collection · Dhaka',
   hero_title: 'The art of carrying',
@@ -266,12 +266,12 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   story_image_alt: 'Handwoven deep wine and antique gold Jamdani silk scarf',
   contact_heading: 'The finest details speak softly.',
   contact_description: 'For bespoke enquiries, private appointments in Dhaka, or assistance with your order, our atelier team is here for you.',
-  contact_email: 'hello@manzoor.com.bd',
+  contact_email: 'hello@manzoorbd.com',
   contact_phone: '01762049799',
   bkash_number: '01762049799',
   whatsapp_number: '01762049799',
-  delivery_inside_dhaka: 80,
-  delivery_outside_dhaka: 150,
+  delivery_inside_dhaka: 0,
+  delivery_outside_dhaka: 0,
   instagram_url: 'https://instagram.com/manzoor.dhaka',
   facebook_url: 'https://www.facebook.com/manzoorbdltd/',
   studio_address: 'Banani, Dhaka 1213, Bangladesh',
@@ -293,6 +293,14 @@ export function resolveMediaUrl(src: string): string {
 
 export function formatBDT(amount: number): string {
   return `৳${Math.round(amount).toLocaleString('en-IN')}`;
+}
+
+export function formatWhatsAppUrl(rawPhone: string, text?: string): string {
+  const digits = (rawPhone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const intl = digits.startsWith('880') ? digits : digits.startsWith('0') ? `88${digits}` : digits;
+  const query = text ? `?text=${encodeURIComponent(text)}` : '';
+  return `https://wa.me/${intl}${query}`;
 }
 
 async function request<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
@@ -357,10 +365,17 @@ export const getProductDetail = (slug: string, category?: string) => {
 };
 export const createOrder = (payload: CreateOrderPayload) =>
   request<OrderRecord>('/orders/', { method: 'POST', body: JSON.stringify(payload) });
-export const getCustomerMessages = (phone: string) =>
-  request<{ phone: string; messages: ChatMessage[] }>(`/messages/?phone=${encodeURIComponent(phone)}`);
-export const sendCustomerMessage = (payload: { phone: string; customer_name?: string; message: string }) =>
-  request<ChatMessage>('/messages/', { method: 'POST', body: JSON.stringify(payload) });
+export const getCustomerMessages = (phone: string, sessionToken: string) =>
+  request<{ phone: string; messages: ChatMessage[] }>(
+    `/messages/?phone=${encodeURIComponent(phone)}&session_token=${encodeURIComponent(sessionToken)}`,
+  );
+export const sendCustomerMessage = (payload: {
+  phone: string;
+  customer_name?: string;
+  message: string;
+  session_token?: string;
+  internal_only?: boolean;
+}) => request<ChatMessage>('/messages/', { method: 'POST', body: JSON.stringify(payload) });
 export const submitContactInquiry = (inquiry: ContactInquiry) =>
   request<{ detail: string }>('/inquiries/', { method: 'POST', body: JSON.stringify(inquiry) });
 

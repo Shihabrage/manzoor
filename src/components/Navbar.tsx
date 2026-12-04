@@ -1,6 +1,6 @@
 import { Heart, Menu, ShoppingBag, X } from 'lucide-react';
 import { useState, type MouseEvent } from 'react';
-import { resolveMediaUrl } from '@/lib/store-api';
+import { ManzoorLogo } from '@/components/ManzoorLogo';
 import { useStore } from '@/lib/store-context';
 
 export function Navbar() {
@@ -39,24 +39,18 @@ export function Navbar() {
         )}
       </div>
 
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-2.5 sm:px-8 lg:px-12">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-3 sm:px-8 lg:px-12">
         <a
           href="/"
           onClick={(e) => go(e, '/')}
-          className="flex shrink-0 items-center rounded-sm bg-[#f8f6ee] px-1.5 py-1 shadow-[0_0_0_1px_rgba(211,180,110,0.55)]"
+          className="flex shrink-0 items-center py-0.5 transition hover:opacity-90"
           aria-label="MANZOOR home"
         >
-          <img
-            src={resolveMediaUrl('/images/manzoor-logo.webp')}
-            alt="MANZOOR"
-            width={142}
-            height={68}
-            className="h-[52px] w-auto sm:h-[62px]"
-          />
+          <ManzoorLogo />
         </a>
 
         <nav
-          className="hidden items-center gap-6 text-[10px] uppercase tracking-[.14em] text-[#d0cbbb] lg:flex"
+          className="hidden items-center gap-6 text-[10px] uppercase tracking-[.16em] text-[#d0cbbb] lg:flex"
           aria-label="Main navigation"
         >
           <a
@@ -80,11 +74,22 @@ export function Navbar() {
               </a>
             );
           })}
-          <a href="/#story" onClick={(e) => go(e, '/#story')} className="transition hover:text-[#e3c88f]">
-            Our Story
+          <a
+            href="/atelier"
+            onClick={(e) => go(e, '/atelier')}
+            className={`transition hover:text-[#e3c88f] ${pathname === '/atelier' ? 'text-[#e3c88f]' : ''}`}
+          >
+            Atelier
+          </a>
+          <a
+            href="/care"
+            onClick={(e) => go(e, '/care')}
+            className={`transition hover:text-[#e3c88f] ${pathname === '/care' ? 'text-[#e3c88f]' : ''}`}
+          >
+            Lifetime Care
           </a>
           <a href="/#contact" onClick={(e) => go(e, '/#contact')} className="transition hover:text-[#e3c88f]">
-            Contact
+            Concierge
           </a>
         </nav>
 
@@ -152,11 +157,17 @@ export function Navbar() {
             </a>
           ))}
           <div className="my-1 border-t border-[#1e3d33]" />
-          <a href="/#story" onClick={(e) => go(e, '/#story')} className="py-1 hover:text-[#e3c88f]">
-            Our Story
+          <a href="/atelier" onClick={(e) => go(e, '/atelier')} className="py-1 hover:text-[#e3c88f]">
+            The Dhaka Atelier
+          </a>
+          <a href="/care" onClick={(e) => go(e, '/care')} className="py-1 hover:text-[#e3c88f]">
+            Lifetime Care
+          </a>
+          <a href="/shipping-returns" onClick={(e) => go(e, '/shipping-returns')} className="py-1 hover:text-[#e3c88f]">
+            Delivery &amp; Exchange
           </a>
           <a href="/#contact" onClick={(e) => go(e, '/#contact')} className="py-1 hover:text-[#e3c88f]">
-            Contact
+            Concierge
           </a>
           <a href="/checkout" onClick={(e) => go(e, '/checkout')} className="py-1 text-[#e3c88f]">
             Checkout ({cartCount})

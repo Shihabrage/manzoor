@@ -1,11 +1,19 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, ShieldCheck, Sparkles, Truck } from 'lucide-react';
 import { useState, type FormEvent, type MouseEvent } from 'react';
 import { ProductCard } from '@/components/ProductCard';
+import { usePageMeta } from '@/lib/seo';
 import { resolveMediaUrl, submitContactInquiry, type ContactInquiry } from '@/lib/store-api';
 import { useStore } from '@/lib/store-context';
 
 export function HomePage() {
   const { navigate, brand, categories, products, loading } = useStore();
+  usePageMeta({
+    title: 'MANZOOR — Luxury Handbags, Jewelry & Jamdani Silk · Dhaka Atelier',
+    description:
+      brand.hero_description ||
+      'MANZOOR — Dhaka luxury house crafting heirloom calfskin handbags, 18k gold vermeil jewelry, and Narayanganj Jamdani silk scarves.',
+    canonicalPath: '/',
+  });
   const [inquiry, setInquiry] = useState<ContactInquiry>({
     name: '',
     email: '',
@@ -55,7 +63,7 @@ export function HomePage() {
         aria-labelledby="hero-heading"
       >
         <div className="relative z-10 lg:py-6">
-          <p className="mono mb-4 text-[9px] uppercase tracking-[.21em] text-[#d0ae68] sm:text-[10px]">
+          <p className="mono mb-4 text-[9px] uppercase tracking-[.22em] text-[#d0ae68] sm:text-[10px]">
             {brand.hero_eyebrow}
           </p>
           <h1 id="hero-heading" className="serif max-w-[660px] text-[clamp(48px,7.5vw,96px)] leading-[.92] tracking-[-.04em]">
@@ -83,11 +91,11 @@ export function HomePage() {
           <div className="mt-10 grid gap-3 border-t border-[#315348] pt-5 text-[10px] text-[#c5c3b6] sm:grid-cols-3">
             <div className="flex items-center gap-2">
               <Truck size={15} className="shrink-0 text-[#d0ae68]" />
-              <span>National and International Delivery</span>
+              <span>Complimentary BD Delivery &amp; Worldwide Shipping</span>
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck size={15} className="shrink-0 text-[#d0ae68]" />
-              <span>COD, bKash &amp; International Payment</span>
+              <span>Complimentary Lifetime Atelier Care</span>
             </div>
             <div className="flex items-center gap-2">
               <Sparkles size={15} className="shrink-0 text-[#d0ae68]" />
@@ -195,7 +203,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Featured Products on Homepage — Direct Add to Cart & Wishlist */}
+      {/* Featured Products on Homepage */}
       <section id="featured" className="mx-auto max-w-[1440px] px-5 py-14 sm:px-8 sm:py-20 lg:px-12" aria-labelledby="featured-heading">
         <div className="mb-9 flex flex-col gap-4 sm:mb-12 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -288,17 +296,18 @@ export function HomePage() {
             </div>
             <div className="mt-8 flex flex-wrap gap-6">
               <a
-                href="/product/all"
-                onClick={(e) => go(e, '/product/all')}
+                href="/atelier"
+                onClick={(e) => go(e, '/atelier')}
                 className="inline-flex items-center gap-3 border-b border-[#d3b46e] pb-2 text-[10px] uppercase tracking-[.16em] text-[#f1e7d2] transition hover:gap-5"
               >
-                Explore the Collection <ArrowRight size={14} strokeWidth={1.5} />
+                Discover Savoir-Faire <ArrowRight size={14} strokeWidth={1.5} />
               </a>
               <a
-                href="#contact"
+                href="/care"
+                onClick={(e) => go(e, '/care')}
                 className="inline-flex items-center gap-3 border-b border-[#426052] pb-2 text-[10px] uppercase tracking-[.16em] text-[#c8c8bc] transition hover:border-[#d3b46e] hover:text-[#f1e7d2]"
               >
-                Write to Our Atelier
+                Lifetime Atelier Care
               </a>
             </div>
           </div>
@@ -317,7 +326,7 @@ export function HomePage() {
             <div className="mt-6 space-y-2.5 text-[12px] text-[#efe3c9]">
               {brand.contact_phone && (
                 <p>
-                  <span className="text-[#9ea79d]">Phone / bKash: </span>
+                  <span className="text-[#9ea79d]">Atelier Concierge: </span>
                   <a href={`tel:${brand.contact_phone}`} className="border-b border-[#c7a361] pb-0.5">
                     {brand.contact_phone}
                   </a>

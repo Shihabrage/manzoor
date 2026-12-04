@@ -71,7 +71,8 @@
   font-family: var(--app-font-serif);
 }
 .mono {
-  font-family: var(--app-font-mono);
+  font-family: var(--app-font-sans);
+  font-weight: 500;
 }
 
 ::selection {

@@ -6,6 +6,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   R2_FREE_TIER_BYTES?: string;
   ADMIN_API_TOKEN?: string;
+  BREVO_API_KEY?: string;
 }
 
 type BrandContentRow = {
@@ -136,11 +137,95 @@ const ORDER_STATUSES = new Set(['pending', 'confirmed', 'processing', 'shipped',
 const PAYMENT_STATUSES = new Set(['unpaid', 'pending_verification', 'verified', 'refunded']);
 
 const SECURITY_HEADERS: Record<string, string> = {
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
+
+const INTERNAL_SESSION_TOKEN = 'internal-order';
+const SESSION_TOKEN_RE = /^[a-zA-Z0-9_-]{16,80}$/;
+
+function sanitizeSessionToken(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!SESSION_TOKEN_RE.test(trimmed) || trimmed === INTERNAL_SESSION_TOKEN) return '';
+  return trimmed;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function sendOrderConfirmationEmail(
+  env: Env,
+  params: {
+    toEmail: string;
+    customerName: string;
+    orderNumber: string;
+    total: number;
+    paymentMethod: string;
+    items: Array<{ name: string; quantity: number; lineTotal: number }>;
+  },
+): Promise<void> {
+  const apiKey = (env.BREVO_API_KEY ?? '').trim();
+  if (!apiKey || !EMAIL_RE.test(params.toEmail)) return;
+
+  const itemsHtml = params.items
+    .map(
+      (it) =>
+        `<tr><td style="padding:8px 0;border-bottom:1px solid #e5e0d4;">${escapeHtml(it.name)} × ${it.quantity}</td><td style="padding:8px 0;border-bottom:1px solid #e5e0d4;text-align:right;font-weight:600;">৳${it.lineTotal.toLocaleString('en-IN')}</td></tr>`,
+    )
+    .join('');
+
+  const htmlContent = `
+    <div style="font-family:Georgia,serif;background:#f8f6ee;color:#062a22;padding:32px 20px;">
+      <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d8cfb8;padding:32px;">
+        <p style="font-family:sans-serif;font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#9b7a37;margin:0;">MANZOOR · Dhaka Atelier</p>
+        <h1 style="font-size:28px;font-weight:500;margin:12px 0 8px;">Thank you, ${escapeHtml(params.customerName)}.</h1>
+        <p style="font-family:sans-serif;font-size:13px;line-height:1.7;color:#3d4d46;">
+          Your order <strong>${escapeHtml(params.orderNumber)}</strong> has been received by our Dhaka atelier. Our concierge team will confirm dispatch and white-glove delivery shortly.
+        </p>
+        <table style="width:100%;border-collapse:collapse;font-family:sans-serif;font-size:13px;margin:20px 0;">
+          ${itemsHtml}
+          <tr>
+            <td style="padding:12px 0 0;font-weight:700;">Total (${escapeHtml(params.paymentMethod.toUpperCase())})</td>
+            <td style="padding:12px 0 0;text-align:right;font-weight:700;color:#062a22;">৳${params.total.toLocaleString('en-IN')}</td>
+          </tr>
+        </table>
+        <p style="font-family:sans-serif;font-size:12px;line-height:1.7;color:#55635d;border-top:1px solid #e5e0d4;padding-top:16px;margin-top:20px;">
+          Every MANZOOR creation arrives in archival presentation packaging with complimentary lifetime atelier care.<br/>
+          Questions? Reply directly to this email or write to <a href="mailto:hello@manzoorbd.com" style="color:#062a22;">hello@manzoorbd.com</a>.
+        </p>
+        <p style="font-size:13px;font-style:italic;color:#9b7a37;margin:16px 0 0;">Manzoor | Quietly yours.</p>
+      </div>
+    </div>
+  `;
+
+  try {
+    await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': apiKey,
+      },
+      body: JSON.stringify({
+        sender: { name: 'Manzoor', email: 'hello@manzoorbd.com' },
+        to: [{ email: params.toEmail, name: params.customerName }],
+        subject: `MANZOOR Order Confirmed — ${params.orderNumber}`,
+        htmlContent,
+      }),
+    });
+  } catch {
+    // Non-blocking: order is already committed in D1
+  }
+}
 
 function corsHeaders(request: Request, env: Env): Record<string, string> {
   const configured = (env.ALLOWED_ORIGINS ?? '*').trim();
@@ -565,7 +650,7 @@ async function handleGetProductDetail(request: Request, env: Env, slug: string):
   );
 }
 
-async function handleCreateOrder(request: Request, env: Env): Promise<Response> {
+async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const allowed = await checkRateLimit(request, env, 'order', ORDER_LIMIT_PER_HOUR);
   if (!allowed) {
     return jsonResponse({ detail: 'Too many order attempts. Please try again later.' }, 429, request, env);
@@ -771,12 +856,29 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
 
     batchStatements.push(
       env.DB.prepare(
-        `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin)
-         VALUES (?, ?, 'customer', ?, 0)`,
-      ).bind(customerPhone, customerName, autoMsg),
+        `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token)
+         VALUES (?, ?, 'customer', ?, 0, ?)`,
+      ).bind(customerPhone, customerName, autoMsg, INTERNAL_SESSION_TOKEN),
     );
   }
   await env.DB.batch(batchStatements);
+
+  if (customerEmail && env.BREVO_API_KEY) {
+    ctx.waitUntil(
+      sendOrderConfirmationEmail(env, {
+        toEmail: customerEmail,
+        customerName,
+        orderNumber,
+        total,
+        paymentMethod,
+        items: resolvedItems.map((entry) => ({
+          name: entry.product.name,
+          quantity: entry.quantity,
+          lineTotal: entry.line_total,
+        })),
+      }),
+    );
+  }
 
   return jsonResponse(
     {
@@ -815,21 +917,27 @@ async function handleCreateOrder(request: Request, env: Env): Promise<Response> 
 async function handleGetCustomerMessages(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const phone = normalizePhone(url.searchParams.get('phone') ?? '');
+  const sessionToken = sanitizeSessionToken(url.searchParams.get('session_token'));
   if (!isValidPhone(phone)) {
     return jsonResponse({ detail: 'Enter a valid phone number to load your messages.' }, 400, request, env);
+  }
+  if (!sessionToken) {
+    return jsonResponse({ detail: 'A valid chat session token is required.' }, 400, request, env);
   }
 
   const result = await env.DB.prepare(
     `SELECT id, phone, customer_name, sender, message, created_at
      FROM customer_messages
-     WHERE phone = ?
+     WHERE phone = ? AND session_token = ?
      ORDER BY created_at ASC, id ASC
      LIMIT 200`,
   )
-    .bind(phone)
+    .bind(phone, sessionToken)
     .all();
 
-  return jsonResponse({ phone, messages: result.results ?? [] }, 200, request, env);
+  return jsonResponse({ phone, messages: result.results ?? [] }, 200, request, env, {
+    'Cache-Control': 'no-store',
+  });
 }
 
 async function handleSendCustomerMessage(request: Request, env: Env): Promise<Response> {
@@ -848,19 +956,24 @@ async function handleSendCustomerMessage(request: Request, env: Env): Promise<Re
   const phone = normalizePhone(typeof payload.phone === 'string' ? payload.phone : '');
   const customerName = typeof payload.customer_name === 'string' ? payload.customer_name.trim().slice(0, 80) : '';
   const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+  const internalOnly = payload.internal_only === true;
+  const sessionToken = internalOnly ? INTERNAL_SESSION_TOKEN : sanitizeSessionToken(payload.session_token);
 
   if (!isValidPhone(phone)) {
     return jsonResponse({ detail: 'Please enter a valid mobile number (e.g. 017XXXXXXXX).' }, 400, request, env);
+  }
+  if (!sessionToken) {
+    return jsonResponse({ detail: 'A valid chat session token is required.' }, 400, request, env);
   }
   if (!message || message.length > 2000) {
     return jsonResponse({ detail: 'Message must be between 1 and 2000 characters.' }, 400, request, env);
   }
 
   const insert = await env.DB.prepare(
-    `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin)
-     VALUES (?, ?, 'customer', ?, 0)`,
+    `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token)
+     VALUES (?, ?, 'customer', ?, 0, ?)`,
   )
-    .bind(phone, customerName, message)
+    .bind(phone, customerName, message, sessionToken)
     .run();
 
   const saved = await env.DB.prepare(
@@ -869,7 +982,7 @@ async function handleSendCustomerMessage(request: Request, env: Env): Promise<Re
     .bind(insert.meta.last_row_id)
     .first();
 
-  return jsonResponse(saved, 201, request, env);
+  return jsonResponse(saved, 201, request, env, { 'Cache-Control': 'no-store' });
 }
 
 async function handleCreateInquiry(request: Request, env: Env): Promise<Response> {
@@ -1716,11 +1829,23 @@ async function handleAdminMessages(request: Request, env: Env, phoneParam?: stri
       return jsonResponse({ detail: 'Provide a valid phone and reply message.' }, 400, request, env);
     }
 
-    const insert = await env.DB.prepare(
-      `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin)
-       VALUES (?, 'MANZOOR Concierge', 'admin', ?, 1)`,
+    const latestSession = await env.DB.prepare(
+      `SELECT session_token
+       FROM customer_messages
+       WHERE phone = ? AND sender = 'customer' AND session_token != '' AND session_token != ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
     )
-      .bind(phone, message)
+      .bind(phone, INTERNAL_SESSION_TOKEN)
+      .first<{ session_token: string }>();
+
+    const replySessionToken = latestSession?.session_token ?? INTERNAL_SESSION_TOKEN;
+
+    const insert = await env.DB.prepare(
+      `INSERT INTO customer_messages (phone, customer_name, sender, message, is_read_by_admin, session_token)
+       VALUES (?, 'MANZOOR Concierge', 'admin', ?, 1, ?)`,
+    )
+      .bind(phone, message, replySessionToken)
       .run();
 
     const saved = await env.DB.prepare('SELECT * FROM customer_messages WHERE id = ?')
@@ -1932,10 +2057,149 @@ async function handleAdminDeleteMedia(request: Request, env: Env, rawKey: string
   return jsonResponse({ detail: 'Deleted.', key }, 200, request, env);
 }
 
+// ---------- Dynamic Sitemap & Edge SEO/OG Injection ----------
+
+async function handleDynamicSitemap(env: Env): Promise<Response> {
+  const origin = 'https://manzoorbd.com';
+  const [cats, prods] = await Promise.all([
+    env.DB.prepare('SELECT slug FROM categories WHERE is_published = 1 ORDER BY sort_order ASC, id ASC').all<{ slug: string }>(),
+    env.DB.prepare(
+      `SELECT p.slug, p.category_slug, p.updated_at
+       FROM products p
+       JOIN categories c ON c.slug = p.category_slug
+       WHERE p.is_published = 1 AND c.is_published = 1
+       ORDER BY p.sort_order ASC, p.id ASC`,
+    ).all<{ slug: string; category_slug: string; updated_at: string }>(),
+  ]);
+
+  const staticPaths = ['/', '/product/all', '/atelier', '/care', '/shipping-returns', '/privacy'];
+  const urls: string[] = [
+    ...staticPaths.map((p) => `  <url><loc>${origin}${p}</loc></url>`),
+    ...(cats.results ?? []).map((c) => `  <url><loc>${origin}/product/${encodeURIComponent(c.slug)}</loc></url>`),
+    ...(prods.results ?? []).map((p) => {
+      const lastmod = p.updated_at ? `<lastmod>${escapeHtml(p.updated_at.slice(0, 10))}</lastmod>` : '';
+      return `  <url><loc>${origin}/product/${encodeURIComponent(p.category_slug)}/${encodeURIComponent(p.slug)}</loc>${lastmod}</url>`;
+    }),
+  ];
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
+  return new Response(xml, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+function injectMetaTags(
+  html: string,
+  meta: { title: string; description: string; canonicalUrl: string; imageUrl: string; ogType?: string },
+): string {
+  const title = escapeHtml(meta.title);
+  const desc = escapeHtml(meta.description);
+  const url = escapeHtml(meta.canonicalUrl);
+  const img = escapeHtml(meta.imageUrl);
+  const ogType = escapeHtml(meta.ogType ?? 'website');
+
+  return html
+    .replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`)
+    .replace(/<meta name="description" content="[^"]*"\s*\/?>/i, `<meta name="description" content="${desc}" />`)
+    .replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${url}" />`)
+    .replace(/<meta property="og:url" content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${url}" />`)
+    .replace(/<meta property="og:title" content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${title}" />`)
+    .replace(/<meta property="og:description" content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${desc}" />`)
+    .replace(/<meta property="og:type" content="[^"]*"\s*\/?>/i, `<meta property="og:type" content="${ogType}" />`)
+    .replace(/<meta property="og:image" content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${img}" />`)
+    .replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${title}" />`)
+    .replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${desc}" />`)
+    .replace(/<meta name="twitter:image" content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${img}" />`);
+}
+
+async function handleProductPageHtml(request: Request, env: Env, pathname: string): Promise<Response | null> {
+  if (!env.ASSETS) return null;
+  const cleanPath = pathname.replace(/\/+$/, '');
+  const detailMatch = cleanPath.match(/^\/product\/([^/]+)\/([^/]+)$/);
+  const categoryMatch = cleanPath.match(/^\/product\/([^/]+)$/);
+  if (!detailMatch && !categoryMatch) return null;
+
+  const assetReq = new Request(new URL('/index.html', request.url), { method: 'GET' });
+  const assetRes = await env.ASSETS.fetch(assetReq);
+  if (!assetRes.ok) return null;
+
+  const baseHtml = await assetRes.text();
+  const origin = 'https://manzoorbd.com';
+
+  let meta: { title: string; description: string; canonicalUrl: string; imageUrl: string; ogType?: string } | null = null;
+
+  if (detailMatch) {
+    const catSlug = decodeURIComponent(detailMatch[1]).trim().toLowerCase();
+    const prodSlug = decodeURIComponent(detailMatch[2]).trim().toLowerCase();
+    const row = await env.DB.prepare(
+      `SELECT p.*, c.name AS category_name
+       FROM products p
+       JOIN categories c ON c.slug = p.category_slug
+       WHERE p.slug = ? AND p.category_slug = ? AND p.is_published = 1 AND c.is_published = 1`,
+    )
+      .bind(prodSlug, catSlug)
+      .first<ProductRow>();
+    if (row) {
+      const formatted = formatProduct(row);
+      const absImg = /^https?:\/\//i.test(formatted.image) ? formatted.image : `${origin}${formatted.image}`;
+      const priceText = `৳${Math.round(formatted.price).toLocaleString('en-IN')}`;
+      meta = {
+        title: `${formatted.name} — ${priceText} | MANZOOR`,
+        description: `${formatted.subtitle ? `${formatted.subtitle}. ` : ''}${formatted.description}`.slice(0, 180),
+        canonicalUrl: `${origin}/product/${formatted.category_slug}/${formatted.slug}`,
+        imageUrl: absImg,
+        ogType: 'product',
+      };
+    }
+  } else if (categoryMatch) {
+    const catSlug = decodeURIComponent(categoryMatch[1]).trim().toLowerCase();
+    if (catSlug === 'all') {
+      meta = {
+        title: 'All Creations — Luxury Handbags, Jewelry & Jamdani Silk | MANZOOR',
+        description:
+          'Explore every MANZOOR creation crafted in small batches from heirloom calfskin, 18k gold vermeil, and Narayanganj Jamdani silk with lifetime atelier care.',
+        canonicalUrl: `${origin}/product/all`,
+        imageUrl: `${origin}/images/og-cover.jpg`,
+      };
+    } else {
+      const cat = await env.DB.prepare('SELECT * FROM categories WHERE slug = ? AND is_published = 1')
+        .bind(catSlug)
+        .first<CategoryRow>();
+      if (cat) {
+        const absImg = /^https?:\/\//i.test(cat.image) ? cat.image : `${origin}${cat.image}`;
+        meta = {
+          title: `${cat.name} — MANZOOR Dhaka Atelier`,
+          description: cat.description || `${cat.name} — ${cat.note}`,
+          canonicalUrl: `${origin}/product/${cat.slug}`,
+          imageUrl: absImg,
+        };
+      }
+    }
+  }
+
+  const finalHtml = meta ? injectMetaTags(baseHtml, meta) : baseHtml;
+  const headers = new Headers(assetRes.headers);
+  headers.set('Content-Type', 'text/html; charset=utf-8');
+  headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(k, v);
+  }
+  headers.set(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  );
+  return new Response(finalHtml, { status: 200, headers });
+}
+
 // ---------- Router ----------
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...corsHeaders(request, env) } });
     }
@@ -1945,6 +2209,10 @@ export default {
 
     if ((pathname === '/health' || pathname === '/health/') && request.method === 'GET') {
       return handleHealth(request, env);
+    }
+
+    if (pathname === '/sitemap.xml' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return handleDynamicSitemap(env);
     }
 
     if (pathname.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
@@ -1969,7 +2237,7 @@ export default {
       return handleGetProductDetail(request, env, decodeURIComponent(productDetailMatch[1]));
     }
     if ((pathname === '/api/v1/orders' || pathname === '/api/v1/orders/') && request.method === 'POST') {
-      return handleCreateOrder(request, env);
+      return handleCreateOrder(request, env, ctx);
     }
     if (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/') {
       if (request.method === 'GET') return handleGetCustomerMessages(request, env);
@@ -2043,6 +2311,11 @@ export default {
 
     if (pathname.startsWith('/api/')) {
       return jsonResponse({ detail: 'Not found.' }, 404, request, env);
+    }
+
+    if (pathname.startsWith('/product/') && request.method === 'GET') {
+      const seoRes = await handleProductPageHtml(request, env, pathname);
+      if (seoRes) return seoRes;
     }
 
     if (env.ASSETS) {

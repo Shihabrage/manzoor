@@ -7,6 +7,7 @@ import { AdminPage } from '@/pages/AdminPage';
 import { CategoryPage } from '@/pages/CategoryPage';
 import { CheckoutPage } from '@/pages/CheckoutPage';
 import { HomePage } from '@/pages/HomePage';
+import { MaisonPage } from '@/pages/MaisonPage';
 import { ProductDetailPage } from '@/pages/ProductDetailPage';
 
 function AppRoutes() {
@@ -21,6 +22,14 @@ function AppRoutes() {
 
   if (cleanPath === '/checkout') {
     page = <CheckoutPage />;
+  } else if (cleanPath === '/atelier') {
+    page = <MaisonPage slug="atelier" />;
+  } else if (cleanPath === '/care') {
+    page = <MaisonPage slug="care" />;
+  } else if (cleanPath === '/shipping-returns') {
+    page = <MaisonPage slug="shipping-returns" />;
+  } else if (cleanPath === '/privacy') {
+    page = <MaisonPage slug="privacy" />;
   } else if (cleanPath === '/product' || cleanPath === '/products') {
     page = <CategoryPage categorySlug="all" />;
   } else {
