@@ -1236,6 +1236,14 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
 
   await env.DB.batch(batchStatements);
 
+  await upsertCustomerRecord(env, {
+    phone: customerPhone,
+    name: customerName,
+    email: customerEmail,
+    address: shippingAddress,
+    source: 'order',
+  });
+
   if (customerEmail && env.BREVO_API_KEY) {
     ctx.waitUntil(
       sendOrderConfirmationEmail(env, {
@@ -1486,6 +1494,12 @@ async function handleSendCustomerMessage(request: Request, env: Env, ctx: Execut
     .bind(insert.meta.last_row_id)
     .first<Record<string, unknown>>();
 
+  await upsertCustomerRecord(env, {
+    phone,
+    name: customerName,
+    source: 'chat',
+  });
+
   if (internalOnly) {
     return jsonResponse(saved, 201, request, env, { 'Cache-Control': 'no-store' });
   }
@@ -1682,6 +1696,15 @@ async function handleCreateInquiry(request: Request, env: Env): Promise<Response
     )
       .bind(name, email, phone, subject, message)
       .run();
+
+    if (phone) {
+      await upsertCustomerRecord(env, {
+        phone,
+        name,
+        email,
+        source: 'inquiry',
+      });
+    }
   }
 
   return jsonResponse(
@@ -3556,6 +3579,15 @@ async function handlePartialLead(request: Request, env: Env): Promise<Response> 
         existing.id,
       )
       .run();
+    if (hasValidPhone) {
+      await upsertCustomerRecord(env, {
+        phone: customerPhone,
+        name: customerName,
+        email: customerEmail,
+        address: shippingAddress,
+        source: 'checkout_lead',
+      });
+    }
     return jsonResponse({ ok: true, id: existing.id, updated: true }, 200, request, env);
   }
 
@@ -3576,6 +3608,16 @@ async function handlePartialLead(request: Request, env: Env): Promise<Response> 
       utmSource,
     )
     .run();
+
+  if (hasValidPhone) {
+    await upsertCustomerRecord(env, {
+      phone: customerPhone,
+      name: customerName,
+      email: customerEmail,
+      address: shippingAddress,
+      source: 'checkout_lead',
+    });
+  }
 
   return jsonResponse({ ok: true, id: inserted.meta.last_row_id, created: true }, 201, request, env);
 }
@@ -3982,6 +4024,228 @@ async function handleAdminTrackingSettings(request: Request, env: Env): Promise<
       .run();
 
     return jsonResponse({ ok: true }, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+// ---------- Unified Customer Database (Phone Number + Name CRM) ----------
+
+type CustomerSource = 'order' | 'checkout_lead' | 'chat' | 'inquiry' | 'manual';
+
+interface CustomerDbRow {
+  id: number;
+  phone: string;
+  name: string;
+  email: string;
+  address: string;
+  source: CustomerSource;
+  notes: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+  orders_count: number;
+  total_spent: number;
+  last_order_at: string | null;
+  messages_count: number;
+}
+
+async function upsertCustomerRecord(
+  env: Env,
+  input: {
+    phone: string;
+    name?: string;
+    email?: string;
+    address?: string;
+    source: CustomerSource;
+    notes?: string;
+  },
+): Promise<void> {
+  const normalized = normalizePhone(input.phone || '');
+  if (!normalized || normalized.length < 7 || normalized.length > 20) return;
+
+  const cleanName = (input.name || '').trim().slice(0, 120);
+  const cleanEmail = (input.email || '').trim().slice(0, 140);
+  const cleanAddress = (input.address || '').trim().slice(0, 400);
+  const cleanNotes = (input.notes || '').trim().slice(0, 1000);
+  const source: CustomerSource = input.source;
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO customers (phone, name, email, address, source, notes)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(phone) DO UPDATE SET
+         name = CASE WHEN excluded.name != '' THEN excluded.name ELSE customers.name END,
+         email = CASE WHEN excluded.email != '' THEN excluded.email ELSE customers.email END,
+         address = CASE WHEN excluded.address != '' THEN excluded.address ELSE customers.address END,
+         source = CASE WHEN excluded.source = 'order' THEN 'order' ELSE customers.source END,
+         notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE customers.notes END,
+         last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    )
+      .bind(normalized, cleanName, cleanEmail, cleanAddress, source, cleanNotes)
+      .run();
+  } catch {
+    // never let customer CRM sync disrupt checkout, chat, or inquiries
+  }
+}
+
+async function handleAdminCustomers(request: Request, env: Env, idParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const url = new URL(request.url);
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const sourceFilter = (url.searchParams.get('source') || '').trim();
+
+    const conditions: string[] = [];
+    const binds: unknown[] = [];
+    if (sourceFilter && ['order', 'checkout_lead', 'chat', 'inquiry', 'manual'].includes(sourceFilter)) {
+      conditions.push('c.source = ?');
+      binds.push(sourceFilter);
+    }
+    if (q) {
+      conditions.push(
+        '(LOWER(c.phone) LIKE ? OR LOWER(c.name) LIKE ? OR LOWER(c.email) LIKE ? OR LOWER(c.address) LIKE ? OR LOWER(c.notes) LIKE ?)',
+      );
+      const like = `%${q}%`;
+      binds.push(like, like, like, like, like);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = await env.DB.prepare(
+      `SELECT
+        c.id,
+        c.phone,
+        c.name,
+        c.email,
+        c.address,
+        c.source,
+        c.notes,
+        c.first_seen_at,
+        c.last_seen_at,
+        c.created_at,
+        c.updated_at,
+        COALESCE(o.orders_count, 0) AS orders_count,
+        COALESCE(o.total_spent, 0) AS total_spent,
+        o.last_order_at AS last_order_at,
+        COALESCE(m.messages_count, 0) AS messages_count
+       FROM customers c
+       LEFT JOIN (
+         SELECT
+           customer_phone,
+           COUNT(CASE WHEN status != 'cancelled' THEN 1 END) AS orders_count,
+           COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total ELSE 0 END), 0) AS total_spent,
+           MAX(created_at) AS last_order_at
+         FROM orders
+         GROUP BY customer_phone
+       ) o ON o.customer_phone = c.phone
+       LEFT JOIN (
+         SELECT phone, COUNT(*) AS messages_count
+         FROM customer_messages
+         WHERE sender = 'customer'
+         GROUP BY phone
+       ) m ON m.phone = c.phone
+       ${where}
+       ORDER BY c.last_seen_at DESC, c.id DESC
+       LIMIT 500`,
+    )
+      .bind(...binds)
+      .all<CustomerDbRow>();
+
+    return jsonResponse(rows.results ?? [], 200, request, env, { 'Cache-Control': 'no-store' });
+  }
+
+  if (request.method === 'POST') {
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    if (!payload) return jsonResponse({ detail: 'Invalid customer payload.' }, 400, request, env);
+
+    const normalized = normalizePhone(typeof payload.phone === 'string' ? payload.phone : '');
+    if (!normalized || normalized.length < 7 || normalized.length > 20) {
+      return jsonResponse({ detail: 'Please enter a valid phone number (at least 7 digits).' }, 400, request, env);
+    }
+
+    const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : '';
+    const email = typeof payload.email === 'string' ? payload.email.trim().slice(0, 140) : '';
+    const address = typeof payload.address === 'string' ? payload.address.trim().slice(0, 400) : '';
+    const notes = typeof payload.notes === 'string' ? payload.notes.trim().slice(0, 1000) : '';
+
+    await env.DB.prepare(
+      `INSERT INTO customers (phone, name, email, address, source, notes)
+       VALUES (?, ?, ?, ?, 'manual', ?)
+       ON CONFLICT(phone) DO UPDATE SET
+         name = CASE WHEN excluded.name != '' THEN excluded.name ELSE customers.name END,
+         email = CASE WHEN excluded.email != '' THEN excluded.email ELSE customers.email END,
+         address = CASE WHEN excluded.address != '' THEN excluded.address ELSE customers.address END,
+         notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE customers.notes END,
+         last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    )
+      .bind(normalized, name, email, address, notes)
+      .run();
+
+    const saved = await env.DB.prepare(
+      `SELECT id, phone, name, email, address, source, notes, first_seen_at, last_seen_at, created_at, updated_at
+       FROM customers WHERE phone = ?`,
+    )
+      .bind(normalized)
+      .first<Record<string, unknown>>();
+
+    return jsonResponse(saved ?? { ok: true, phone: normalized }, 201, request, env);
+  }
+
+  if ((request.method === 'PATCH' || request.method === 'PUT') && idParam) {
+    const customerId = Number(idParam);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return jsonResponse({ detail: 'Invalid customer ID.' }, 400, request, env);
+    }
+
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    if (!payload) return jsonResponse({ detail: 'Invalid update payload.' }, 400, request, env);
+
+    const existing = await env.DB.prepare('SELECT * FROM customers WHERE id = ?')
+      .bind(customerId)
+      .first<CustomerDbRow>();
+    if (!existing) {
+      return jsonResponse({ detail: 'Customer not found.' }, 404, request, env);
+    }
+
+    const nextPhone =
+      typeof payload.phone === 'string' && payload.phone.trim()
+        ? normalizePhone(payload.phone)
+        : existing.phone;
+    if (!nextPhone || nextPhone.length < 7 || nextPhone.length > 20) {
+      return jsonResponse({ detail: 'Please enter a valid phone number (at least 7 digits).' }, 400, request, env);
+    }
+    const nextName = typeof payload.name === 'string' ? payload.name.trim().slice(0, 120) : existing.name;
+    const nextEmail = typeof payload.email === 'string' ? payload.email.trim().slice(0, 140) : existing.email;
+    const nextAddress = typeof payload.address === 'string' ? payload.address.trim().slice(0, 400) : existing.address;
+    const nextNotes = typeof payload.notes === 'string' ? payload.notes.trim().slice(0, 1000) : existing.notes;
+
+    try {
+      await env.DB.prepare(
+        `UPDATE customers
+         SET phone = ?, name = ?, email = ?, address = ?, notes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(nextPhone, nextName, nextEmail, nextAddress, nextNotes, customerId)
+        .run();
+    } catch {
+      return jsonResponse({ detail: 'Another customer already uses that phone number.' }, 409, request, env);
+    }
+
+    const updated = await env.DB.prepare('SELECT * FROM customers WHERE id = ?')
+      .bind(customerId)
+      .first<Record<string, unknown>>();
+    return jsonResponse(updated ?? { ok: true, id: customerId }, 200, request, env);
+  }
+
+  if (request.method === 'DELETE' && idParam) {
+    const customerId = Number(idParam);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return jsonResponse({ detail: 'Invalid customer ID.' }, 400, request, env);
+    }
+    await env.DB.prepare('DELETE FROM customers WHERE id = ?').bind(customerId).run();
+    return jsonResponse({ detail: 'Customer removed.' }, 200, request, env);
   }
 
   return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
@@ -4633,6 +4897,11 @@ export default {
       }
       const leadMatch = pathname.match(/^\/api\/v1\/admin\/leads\/(\d+)\/?$/);
       if (leadMatch) return handleAdminLeads(request, env, leadMatch[1]);
+      if (pathname === '/api/v1/admin/customers' || pathname === '/api/v1/admin/customers/') {
+        return handleAdminCustomers(request, env);
+      }
+      const customerMatch = pathname.match(/^\/api\/v1\/admin\/customers\/(\d+)\/?$/);
+      if (customerMatch) return handleAdminCustomers(request, env, customerMatch[1]);
       if (pathname === '/api/v1/admin/tracking-settings' || pathname === '/api/v1/admin/tracking-settings/') {
         return handleAdminTrackingSettings(request, env);
       }

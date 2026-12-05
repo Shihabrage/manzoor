@@ -776,3 +776,47 @@ export const getAdminTrackingSettings = (token: string) =>
 export const updateAdminTrackingSettings = (token: string, payload: Partial<TrackingSettings>) =>
   request<{ ok: boolean }>('/admin/tracking-settings/', { method: 'PUT', body: JSON.stringify(payload) }, token);
 
+// Unified Customer Database (Phone Number + Name)
+export type CustomerSource = 'order' | 'checkout_lead' | 'chat' | 'inquiry' | 'manual';
+
+export type CustomerRecord = {
+  id: number;
+  phone: string;
+  name: string;
+  email: string;
+  address: string;
+  source: CustomerSource;
+  notes: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+  orders_count: number;
+  total_spent: number;
+  last_order_at: string | null;
+  messages_count: number;
+};
+
+export const getAdminCustomers = (token: string, params?: { q?: string; source?: string }) => {
+  const sp = new URLSearchParams();
+  if (params?.q) sp.set('q', params.q);
+  if (params?.source) sp.set('source', params.source);
+  const qs = sp.toString();
+  return request<CustomerRecord[]>(`/admin/customers/${qs ? `?${qs}` : ''}`, undefined, token);
+};
+
+export const createAdminCustomer = (
+  token: string,
+  payload: { phone: string; name?: string; email?: string; address?: string; notes?: string },
+) => request<CustomerRecord>('/admin/customers/', { method: 'POST', body: JSON.stringify(payload) }, token);
+
+export const updateAdminCustomer = (
+  token: string,
+  id: number,
+  payload: { phone?: string; name?: string; email?: string; address?: string; notes?: string },
+) => request<CustomerRecord>(`/admin/customers/${id}/`, { method: 'PATCH', body: JSON.stringify(payload) }, token);
+
+export const deleteAdminCustomer = (token: string, id: number) =>
+  request<{ detail: string }>(`/admin/customers/${id}/`, { method: 'DELETE' }, token);
+
+
