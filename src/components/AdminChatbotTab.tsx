@@ -14,17 +14,22 @@ const PRESET_MODELS = [
   { value: 'gemini-3.1-flash-lite', label: 'gemini-3.1-flash-lite (Ultra-Low Cost)' },
 ];
 
+const DEFAULT_PRELAUNCH_MESSAGE =
+  'Thank you so much for your interest in MANZOOR. Our inaugural collection is currently being crafted with the utmost care, and live sales have not opened just yet. We are honored to keep you with us as a valued early client—our Gulshan studio will personally reach back out to you the moment we launch, so you are among the very first to experience the ultimate in quiet luxury.';
+
 const MANZOOR_DEFAULT_FIELDS = {
   bot_name: 'MANZOOR Concierge AI',
+  catalog_mode: 'auto' as const,
+  prelaunch_message: DEFAULT_PRELAUNCH_MESSAGE,
   welcome_message:
-    'Assalamu Alaikum! Welcome to MANZOOR Client Care. Ask me about our handbags, hijabs, everyday jewelry, pricing, delivery, or your order—in English or Bangla.',
+    'Assalamu Alaikum! Welcome to MANZOOR Client Care. Thank you for visiting our Gulshan house—ask us about our upcoming collections, brand story, or join our private launch list in English or Bangla.',
   persona_prompt: [
     "You are the dedicated luxury Client Care Concierge for MANZOOR (manzoorbd.com), a Dhaka-based luxury women's accessories house rooted in Gulshan.",
     '- Tone: Warm, refined, respectful, concise, and helpful. Avoid robotic filler.',
     "- Language: Match the customer's language naturally—reply in English if they write in English, Bangla if they write in Bangla, or natural Banglish/Bangla if they write in Banglish.",
-    '- Categories: MANZOOR exclusively offers 3 signature collections: Handbags, Hijab, and Everyday Jewelry. Never invent products outside our catalog.',
+    '- Categories: MANZOOR exclusively focuses on 3 signature collections: Handbags, Hijab, and Everyday Jewelry. Never invent products outside our real live catalog.',
     '- Pricing Policy: Every MANZOOR piece is priced transparently for enduring value. NEVER offer discounts, promo codes, coupon codes, price slash-outs, or bargaining.',
-    "- Accuracy: Answer ONLY from the Admin Knowledge Base, Live Product Catalog, and customer's order info provided below. Never guess or fabricate policies, delivery dates, or stock.",
+    "- Honesty & Accuracy: Answer ONLY from the Admin Knowledge Base, Live Product Catalog (when real products are live), and customer's order info provided below. NEVER pretend to have products in stock or ready for sale unless they appear in the Live Product Catalog.",
   ].join('\n'),
   business_info: [
     'Brand: MANZOOR (ManzoorBD)',
@@ -109,6 +114,10 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
     include_live_catalog: initialSettings?.include_live_catalog ?? true,
     auto_pause_on_admin_reply: initialSettings?.auto_pause_on_admin_reply ?? true,
     max_history_messages: initialSettings?.max_history_messages ?? 10,
+    catalog_mode: initialSettings?.catalog_mode ?? 'auto',
+    prelaunch_message: initialSettings?.prelaunch_message ?? DEFAULT_PRELAUNCH_MESSAGE,
+    real_product_count: initialSettings?.real_product_count ?? 0,
+    is_prelaunch_active: initialSettings?.is_prelaunch_active ?? true,
     updated_at: initialSettings?.updated_at,
   }));
 
@@ -120,7 +129,7 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
   const [saving, setSaving] = useState(false);
 
   // Live tester state
-  const [testPrompt, setTestPrompt] = useState('Emerald handbag er dam koto? Dhaka te delivery charge koto?');
+  const [testPrompt, setTestPrompt] = useState('Do you have handbags available to buy right now? What is the price?');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<AdminChatbotTestResult | null>(null);
 
@@ -160,6 +169,8 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
         include_live_catalog: form.include_live_catalog,
         auto_pause_on_admin_reply: form.auto_pause_on_admin_reply,
         max_history_messages: form.max_history_messages,
+        catalog_mode: form.catalog_mode,
+        prelaunch_message: form.prelaunch_message,
       });
       setForm(updated);
       setQuickRepliesText(updated.quick_replies.join('\n'));
@@ -217,6 +228,8 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
         faq_knowledge: form.faq_knowledge,
         handoff_message: form.handoff_message,
         escalation_rules: form.escalation_rules,
+        catalog_mode: form.catalog_mode,
+        prelaunch_message: form.prelaunch_message,
         include_live_catalog: form.include_live_catalog,
         message: query,
       });
@@ -229,6 +242,8 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
   }
 
   const isLive = form.enabled && (form.api_key_configured || Boolean(apiKeyInput.trim()));
+  const effectivePrelaunch =
+    form.catalog_mode === 'prelaunch' || (form.catalog_mode === 'auto' && form.real_product_count === 0);
 
   return (
     <div className="space-y-6 text-xs">
@@ -254,10 +269,22 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
                     : 'Needs Gemini API Key'
                   : 'Paused (Disabled)'}
               </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[.12em] ${
+                  effectivePrelaunch
+                    ? 'border border-[#d3b46e]/60 bg-[#2c2310] text-[#f5d59c]'
+                    : 'border border-[#4c8f68] bg-[#0c3c28] text-[#b9e6c6]'
+                }`}
+              >
+                {effectivePrelaunch
+                  ? `Pre-Launch Waitlist Mode (${form.real_product_count} real products)`
+                  : `Live Selling Mode (${form.real_product_count} real products)`}
+              </span>
             </div>
             <p className="mt-1.5 text-[11px] text-[#c5c3b6]">
-              The chatbot reads all prefilled fields below + your live catalog to answer customers in English, Bangla, or
-              Banglish—and politely asks them to wait if it gets stuck.
+              {effectivePrelaunch
+                ? 'Until you add a real product in Admin → Products, the bot will NOT act like products are for sale—it will warmly thank clients and keep them on our valued launch list.'
+                : 'The chatbot reads all prefilled fields below + your real live products to answer customers in English, Bangla, or Banglish—and politely asks them to wait if it gets stuck.'}
             </p>
           </div>
         </div>
@@ -407,12 +434,66 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
           </div>
         </div>
 
-        {/* SECTION 2: PREFILLED KNOWLEDGE INPUT FIELDS */}
+        {/* PRE-LAUNCH / REAL PRODUCT MODE */}
+        <div className="space-y-4 border border-[#d3b46e]/50 bg-[#072a22] p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1c3d33] pb-3">
+            <div className="flex items-center gap-2">
+              <Sparkles size={15} className="text-[#d3b46e]" />
+              <h3 className="serif text-2xl">2. Product Launch Mode & Valued-Client Waitlist Message</h3>
+            </div>
+            <span className="text-[11px] text-[#e3c88f]">
+              Real admin-added products live: <strong>{form.real_product_count}</strong>
+            </span>
+          </div>
+
+          <div className="grid gap-4">
+            <label className="block">
+              Catalog Mode (Controls whether the bot sells products or responds with the Pre-Launch message)
+              <select
+                value={form.catalog_mode}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    catalog_mode: e.target.value as AdminChatbotSettings['catalog_mode'],
+                  })
+                }
+                className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2 text-[#f3eddf]"
+              >
+                <option value="auto">
+                  Auto — Pre-Launch Waitlist until I add a real product in Admin → Products (Recommended)
+                </option>
+                <option value="prelaunch">
+                  Always Pre-Launch — Never act like products are for sale; always keep clients on the launch list
+                </option>
+                <option value="all_published">
+                  Live Catalog — Allow bot to quote all published storefront products immediately
+                </option>
+              </select>
+            </label>
+
+            <label className="block">
+              Pre-Launch Thank-You &amp; Valued-Client Message (Used whenever no real products are live yet)
+              <textarea
+                rows={4}
+                value={form.prelaunch_message}
+                onChange={(e) => setForm({ ...form, prelaunch_message: e.target.value })}
+                className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2 leading-relaxed text-[#f3eddf]"
+              />
+              <span className="mt-1 block text-[11px] text-[#9ea79d]">
+                The bot automatically adapts this warm luxury message into English, Bangla, or Banglish to match each
+                customer—and the moment you add your first real product in <strong>Products</strong>, it switches to live
+                selling automatically.
+              </span>
+            </label>
+          </div>
+        </div>
+
+        {/* SECTION 3: PREFILLED KNOWLEDGE INPUT FIELDS */}
         <div className="space-y-4 border border-[#24483d] bg-[#072a22] p-6">
           <div className="border-b border-[#1c3d33] pb-3">
             <div className="flex items-center gap-2">
               <Sparkles size={15} className="text-[#d3b46e]" />
-              <h3 className="serif text-2xl">2. Prefilled Store Knowledge (Chatbot reads these to reply)</h3>
+              <h3 className="serif text-2xl">3. Prefilled Store Knowledge (Chatbot reads these to reply)</h3>
             </div>
             <p className="mt-1 text-[11px] text-[#9ea79d]">
               Edit any field below to update what the AI tells customers—changes take effect immediately after saving.
@@ -493,12 +574,12 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
           </div>
         </div>
 
-        {/* SECTION 3: STUCK / WAIT & HUMAN HANDOFF */}
+        {/* SECTION 4: STUCK / WAIT & HUMAN HANDOFF */}
         <div className="space-y-4 border border-[#d3b46e]/40 bg-[#072a22] p-6">
           <div className="border-b border-[#1c3d33] pb-3">
             <div className="flex items-center gap-2">
               <AlertTriangle size={15} className="text-[#e3c88f]" />
-              <h3 className="serif text-2xl">3. Stuck / Wait Message & Human Handoff Rules</h3>
+              <h3 className="serif text-2xl">4. Stuck / Wait Message & Human Handoff Rules</h3>
             </div>
             <p className="mt-1 text-[11px] text-[#9ea79d]">
               Whenever the bot gets stuck, doesn&apos;t know an exact answer, or an escalation rule matches, it politely
@@ -546,7 +627,7 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
         </div>
       </form>
 
-      {/* SECTION 4: LIVE GEMINI CHATBOT TESTER */}
+      {/* SECTION 5: LIVE GEMINI CHATBOT TESTER */}
       <div className="space-y-4 border border-[#24483d] bg-[#041f19] p-6">
         <div>
           <p className="mono text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">Live Simulator</p>
@@ -561,18 +642,18 @@ export function AdminChatbotTab({ token, initialSettings, onSettingsUpdated, onN
           <button
             type="button"
             disabled={testing}
-            onClick={() => void handleRunTest('Emerald handbag er dam koto? Dhaka te delivery charge koto?')}
+            onClick={() => void handleRunTest('Do you have handbags available to buy right now? What is the price?')}
             className="border border-[#315348] bg-[#072a22] px-2.5 py-1.5 text-[11px] text-[#e3c88f] hover:border-[#d3b46e]"
           >
-            Test: Catalog + Banglish
+            Test: Product Inquiry (English)
           </button>
           <button
             type="button"
             disabled={testing}
-            onClick={() => void handleRunTest('Amake 20% discount den please')}
+            onClick={() => void handleRunTest('Emerald handbag er dam koto? Ekhon order kora jabe?')}
             className="border border-[#315348] bg-[#072a22] px-2.5 py-1.5 text-[11px] text-[#e3c88f] hover:border-[#d3b46e]"
           >
-            Test: No-Discount Rule
+            Test: Product Inquiry (Banglish)
           </button>
           <button
             type="button"

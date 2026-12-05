@@ -5,7 +5,9 @@ import {
   formatAdminChatbotResponse,
   formatPublicChatbotConfig,
   getChatbotSettings,
+  getRealProductCount,
   getThreadState,
+  normalizeCatalogMode,
   notifyAdminChatHandoff,
   resolveGeminiApiKey,
   upsertThreadState,
@@ -1389,8 +1391,11 @@ async function handleTrackOrder(request: Request, env: Env): Promise<Response> {
 }
 
 async function handleGetPublicChatbotConfig(request: Request, env: Env): Promise<Response> {
-  const settings = await getChatbotSettings(env.DB);
-  return jsonResponse(formatPublicChatbotConfig(env, settings), 200, request, env, {
+  const [settings, realProductCount] = await Promise.all([
+    getChatbotSettings(env.DB),
+    getRealProductCount(env.DB),
+  ]);
+  return jsonResponse(formatPublicChatbotConfig(env, settings, realProductCount), 200, request, env, {
     'Cache-Control': 'public, max-age=30, stale-while-revalidate=120',
   });
 }
@@ -2221,8 +2226,8 @@ async function handleAdminProducts(request: Request, env: Env, slugParam?: strin
           slug, sku, category_slug, name, subtitle, description, material, dimensions,
           price, compare_at_price, stock, image, image_alt, gallery_json,
           frames_360_json, perspective_images_json, model_3d_url,
-          is_featured, is_published, sort_order
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          is_featured, is_published, sort_order, is_real_product
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       )
         .bind(
           slug,
@@ -2632,8 +2637,11 @@ async function handleAdminThreadState(request: Request, env: Env, phoneParam: st
 
 async function handleAdminChatbotSettings(request: Request, env: Env): Promise<Response> {
   if (request.method === 'GET') {
-    const settings = await getChatbotSettings(env.DB);
-    return jsonResponse(formatAdminChatbotResponse(env, settings), 200, request, env, {
+    const [settings, realProductCount] = await Promise.all([
+      getChatbotSettings(env.DB),
+      getRealProductCount(env.DB),
+    ]);
+    return jsonResponse(formatAdminChatbotResponse(env, settings, realProductCount), 200, request, env, {
       'Cache-Control': 'no-store',
     });
   }
@@ -2648,8 +2656,8 @@ async function handleAdminChatbotSettings(request: Request, env: Env): Promise<R
 
     // Ensure default row exists before updating
     await env.DB.prepare(
-      `INSERT OR IGNORE INTO chatbot_settings (key, welcome_message, persona_prompt, business_info, delivery_and_policy, payment_info, faq_knowledge, handoff_message, escalation_rules)
-       VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO chatbot_settings (key, welcome_message, persona_prompt, business_info, delivery_and_policy, payment_info, faq_knowledge, handoff_message, escalation_rules, catalog_mode, prelaunch_message)
+       VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         DEFAULT_CHATBOT_SETTINGS.welcome_message,
@@ -2660,6 +2668,8 @@ async function handleAdminChatbotSettings(request: Request, env: Env): Promise<R
         DEFAULT_CHATBOT_SETTINGS.faq_knowledge,
         DEFAULT_CHATBOT_SETTINGS.handoff_message,
         DEFAULT_CHATBOT_SETTINGS.escalation_rules,
+        DEFAULT_CHATBOT_SETTINGS.catalog_mode ?? 'auto',
+        DEFAULT_CHATBOT_SETTINGS.prelaunch_message ?? '',
       )
       .run();
 
@@ -2677,6 +2687,7 @@ async function handleAdminChatbotSettings(request: Request, env: Env): Promise<R
       faq_knowledge: 10000,
       handoff_message: 1500,
       escalation_rules: 4000,
+      prelaunch_message: 2000,
     };
 
     for (const [field, maxLen] of Object.entries(textLimits)) {
@@ -2684,6 +2695,11 @@ async function handleAdminChatbotSettings(request: Request, env: Env): Promise<R
         updates.push(`${field} = ?`);
         values.push(payload[field].trim().slice(0, maxLen));
       }
+    }
+
+    if ('catalog_mode' in payload && typeof payload.catalog_mode === 'string') {
+      updates.push('catalog_mode = ?');
+      values.push(normalizeCatalogMode(payload.catalog_mode));
     }
 
     if (payload.clear_api_key === true) {
@@ -2726,8 +2742,11 @@ async function handleAdminChatbotSettings(request: Request, env: Env): Promise<R
       .bind(...values)
       .run();
 
-    const updated = await getChatbotSettings(env.DB);
-    return jsonResponse(formatAdminChatbotResponse(env, updated), 200, request, env, {
+    const [updated, realProductCount] = await Promise.all([
+      getChatbotSettings(env.DB),
+      getRealProductCount(env.DB),
+    ]);
+    return jsonResponse(formatAdminChatbotResponse(env, updated, realProductCount), 200, request, env, {
       'Cache-Control': 'no-store',
     });
   }
@@ -2764,6 +2783,10 @@ async function handleAdminChatbotTest(request: Request, env: Env): Promise<Respo
     faq_knowledge: typeof payload.faq_knowledge === 'string' ? payload.faq_knowledge : saved.faq_knowledge,
     handoff_message: typeof payload.handoff_message === 'string' ? payload.handoff_message : saved.handoff_message,
     escalation_rules: typeof payload.escalation_rules === 'string' ? payload.escalation_rules : saved.escalation_rules,
+    catalog_mode:
+      typeof payload.catalog_mode === 'string' ? normalizeCatalogMode(payload.catalog_mode) : saved.catalog_mode,
+    prelaunch_message:
+      typeof payload.prelaunch_message === 'string' ? payload.prelaunch_message : saved.prelaunch_message,
     include_live_catalog:
       typeof payload.include_live_catalog === 'boolean'
         ? payload.include_live_catalog

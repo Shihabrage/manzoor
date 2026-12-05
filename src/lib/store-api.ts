@@ -190,10 +190,13 @@ export type AdminChatThread = {
 export type PublicChatbotConfig = {
   enabled: boolean;
   ai_available: boolean;
+  is_prelaunch?: boolean;
   bot_name: string;
   welcome_message: string;
   quick_replies: string[];
 };
+
+export type ChatbotCatalogMode = 'auto' | 'prelaunch' | 'all_published';
 
 export type AdminChatbotSettings = {
   enabled: boolean;
@@ -216,13 +219,24 @@ export type AdminChatbotSettings = {
   include_live_catalog: boolean;
   auto_pause_on_admin_reply: boolean;
   max_history_messages: number;
+  catalog_mode: ChatbotCatalogMode;
+  prelaunch_message: string;
+  real_product_count: number;
+  is_prelaunch_active: boolean;
   updated_at?: string;
 };
 
 export type AdminChatbotUpdatePayload = Partial<
   Omit<
     AdminChatbotSettings,
-    'api_key_configured' | 'api_key_source' | 'api_key_masked' | 'has_saved_admin_key' | 'has_env_secret_key' | 'updated_at'
+    | 'api_key_configured'
+    | 'api_key_source'
+    | 'api_key_masked'
+    | 'has_saved_admin_key'
+    | 'has_env_secret_key'
+    | 'real_product_count'
+    | 'is_prelaunch_active'
+    | 'updated_at'
   >
 > & {
   gemini_api_key?: string;

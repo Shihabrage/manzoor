@@ -28,8 +28,12 @@ export type ChatbotSettingsRow = {
   include_live_catalog: number;
   auto_pause_on_admin_reply: number;
   max_history_messages: number;
+  catalog_mode?: string;
+  prelaunch_message?: string;
   updated_at: string;
 };
+
+export type CatalogMode = 'auto' | 'prelaunch' | 'all_published';
 
 export type ChatThreadStateRow = {
   phone: string;
@@ -54,20 +58,30 @@ export type GeminiChatResult = {
   error?: string;
 };
 
+export const DEFAULT_PRELAUNCH_MESSAGE =
+  'Thank you so much for your interest in MANZOOR. Our inaugural collection is currently being crafted with the utmost care, and live sales have not opened just yet. We are honored to keep you with us as a valued early client—our Gulshan studio will personally reach back out to you the moment we launch, so you are among the very first to experience the ultimate in quiet luxury.';
+
+export const DEFAULT_PRELAUNCH_QUICK_REPLIES = [
+  'Join Launch Waitlist',
+  'Upcoming Collections',
+  'About MANZOOR',
+  'Contact Gulshan Studio',
+];
+
 export const DEFAULT_CHATBOT_SETTINGS: Omit<ChatbotSettingsRow, 'key' | 'updated_at'> = {
   enabled: 1,
   gemini_api_key: '',
   gemini_model: 'gemini-3.8-flash',
   bot_name: 'MANZOOR Concierge AI',
   welcome_message:
-    'Assalamu Alaikum! Welcome to MANZOOR Client Care. Ask me about our handbags, hijabs, everyday jewelry, pricing, delivery, or your order—in English or Bangla.',
+    'Assalamu Alaikum! Welcome to MANZOOR Client Care. Thank you for visiting our Gulshan house—ask us about our upcoming collections, brand story, or join our private launch list in English or Bangla.',
   persona_prompt: [
     "You are the dedicated luxury Client Care Concierge for MANZOOR (manzoorbd.com), a Dhaka-based luxury women's accessories house rooted in Gulshan.",
     '- Tone: Warm, refined, respectful, concise, and helpful. Avoid robotic filler.',
     "- Language: Match the customer's language naturally—reply in English if they write in English, Bangla if they write in Bangla, or natural Banglish/Bangla if they write in Banglish.",
-    '- Categories: MANZOOR exclusively offers 3 signature collections: Handbags, Hijab, and Everyday Jewelry. Never invent products outside our catalog.',
+    '- Categories: MANZOOR exclusively focuses on 3 signature collections: Handbags, Hijab, and Everyday Jewelry. Never invent products outside our real live catalog.',
     '- Pricing Policy: Every MANZOOR piece is priced transparently for enduring value. NEVER offer discounts, promo codes, coupon codes, price slash-outs, or bargaining.',
-    "- Accuracy: Answer ONLY from the Admin Knowledge Base, Live Product Catalog, and customer's order info provided below. Never guess or fabricate policies, delivery dates, or stock.",
+    "- Honesty & Accuracy: Answer ONLY from the Admin Knowledge Base, Live Product Catalog (when real products are live), and customer's order info provided below. NEVER pretend to have products in stock or ready for sale unless they appear in the Live Product Catalog.",
   ].join('\n'),
   business_info: [
     'Brand: MANZOOR (ManzoorBD)',
@@ -129,6 +143,8 @@ export const DEFAULT_CHATBOT_SETTINGS: Omit<ChatbotSettingsRow, 'key' | 'updated
   include_live_catalog: 1,
   auto_pause_on_admin_reply: 1,
   max_history_messages: 10,
+  catalog_mode: 'auto',
+  prelaunch_message: DEFAULT_PRELAUNCH_MESSAGE,
 };
 
 export function maskApiKey(rawKey: string): string {
@@ -229,8 +245,41 @@ export async function upsertThreadState(
   return getThreadState(db, phone);
 }
 
-export function formatAdminChatbotResponse(env: ChatbotEnv, settings: ChatbotSettingsRow) {
+export function normalizeCatalogMode(raw: string | undefined): CatalogMode {
+  if (raw === 'prelaunch' || raw === 'all_published') return raw;
+  return 'auto';
+}
+
+export async function getRealProductCount(db: D1Database): Promise<number> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM products p
+         JOIN categories c ON c.slug = p.category_slug
+         WHERE p.is_published = 1 AND c.is_published = 1 AND p.is_real_product = 1`,
+      )
+      .first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+export function isPrelaunchActive(settings: ChatbotSettingsRow, realProductCount: number): boolean {
+  const mode = normalizeCatalogMode(settings.catalog_mode);
+  if (mode === 'prelaunch') return true;
+  if (mode === 'all_published') return false;
+  return realProductCount === 0;
+}
+
+export function formatAdminChatbotResponse(
+  env: ChatbotEnv,
+  settings: ChatbotSettingsRow,
+  realProductCount = 0,
+) {
   const resolved = resolveGeminiApiKey(env, settings);
+  const catalogMode = normalizeCatalogMode(settings.catalog_mode);
   return {
     enabled: Boolean(settings.enabled),
     api_key_configured: Boolean(resolved.key),
@@ -252,18 +301,34 @@ export function formatAdminChatbotResponse(env: ChatbotEnv, settings: ChatbotSet
     include_live_catalog: Boolean(settings.include_live_catalog),
     auto_pause_on_admin_reply: Boolean(settings.auto_pause_on_admin_reply),
     max_history_messages: settings.max_history_messages || 10,
+    catalog_mode: catalogMode,
+    prelaunch_message: (settings.prelaunch_message || '').trim() || DEFAULT_PRELAUNCH_MESSAGE,
+    real_product_count: realProductCount,
+    is_prelaunch_active: isPrelaunchActive(settings, realProductCount),
     updated_at: settings.updated_at,
   };
 }
 
-export function formatPublicChatbotConfig(env: ChatbotEnv, settings: ChatbotSettingsRow) {
+export function formatPublicChatbotConfig(
+  env: ChatbotEnv,
+  settings: ChatbotSettingsRow,
+  realProductCount = 0,
+) {
   const resolved = resolveGeminiApiKey(env, settings);
+  const prelaunch = isPrelaunchActive(settings, realProductCount);
+  const configuredQuickReplies = parseQuickReplies(settings.quick_replies_json);
+  const defaultLiveReplies = parseQuickReplies(DEFAULT_CHATBOT_SETTINGS.quick_replies_json);
+  const isDefaultLiveList =
+    configuredQuickReplies.length === defaultLiveReplies.length &&
+    configuredQuickReplies.every((v, i) => v === defaultLiveReplies[i]);
+
   return {
     enabled: Boolean(settings.enabled),
     ai_available: Boolean(settings.enabled && resolved.key),
+    is_prelaunch: prelaunch,
     bot_name: settings.bot_name || DEFAULT_CHATBOT_SETTINGS.bot_name,
     welcome_message: settings.welcome_message || DEFAULT_CHATBOT_SETTINGS.welcome_message,
-    quick_replies: parseQuickReplies(settings.quick_replies_json),
+    quick_replies: prelaunch && isDefaultLiveList ? DEFAULT_PRELAUNCH_QUICK_REPLIES : configuredQuickReplies,
   };
 }
 
@@ -273,6 +338,31 @@ export async function buildChatbotSystemPrompt(
   customerPhone?: string,
 ): Promise<string> {
   const sections: string[] = [];
+  const catalogMode = normalizeCatalogMode(settings.catalog_mode);
+  const realProductCount = await getRealProductCount(db);
+  const prelaunch = isPrelaunchActive(settings, realProductCount);
+  const prelaunchMessage = (settings.prelaunch_message || '').trim() || DEFAULT_PRELAUNCH_MESSAGE;
+
+  if (prelaunch) {
+    sections.push(
+      [
+        '=== PRE-LAUNCH / WAITLIST STATUS (HIGHEST PRIORITY — STRICT RULE) ===',
+        'MANZOOR is currently in Pre-Launch preparation. NO real products have been added for live sale yet.',
+        'STRICT RULES WHILE IN PRE-LAUNCH:',
+        '1. DO NOT act like we currently have products ready to buy or in stock.',
+        '2. DO NOT quote prices, stock quantities, or claim any handbag, hijab, or jewelry item is available to order right now.',
+        '3. Whenever a customer asks about products, collections to buy, prices, stock, availability, or placing an order:',
+        '   - Deliver a warm, gracious, refined luxury thank-you message modeled closely on the Configured Pre-Launch Message below.',
+        '   - Naturally adapt the wording to match the customer\'s language (English, Bangla, or Banglish) while preserving the warmth, gratitude, promise to keep them as a valued customer, and promise to get back to them as soon as we launch with our ultimate luxury.',
+        '   - Reassure them their contact is noted with our Gulshan studio so we can personally reach out upon launch.',
+        '4. Do NOT trigger [[HANDOFF]] for normal product, price, stock, or launch questions—answer them warmly yourself with the Pre-Launch Message.',
+        '5. If the customer asks general brand questions (who MANZOOR is, upcoming 3 collections: Handbags, Hijab, Everyday Jewelry, Gulshan studio, email hello@manzoorbd.com, WhatsApp +8801534643289), answer warmly while clearly noting we are preparing for launch.',
+        '',
+        'Configured Pre-Launch / Valued Client Message Template:',
+        prelaunchMessage,
+      ].join('\n'),
+    );
+  }
 
   sections.push(
     [
@@ -286,10 +376,17 @@ export async function buildChatbotSystemPrompt(
   }
 
   if (settings.delivery_and_policy.trim()) {
-    sections.push(['=== DELIVERY, PACKAGING & CARE POLICY ===', settings.delivery_and_policy.trim()].join('\n'));
+    sections.push(
+      [
+        prelaunch
+          ? '=== PLANNED DELIVERY, PACKAGING & CARE STANDARDS (UPON LAUNCH) ==='
+          : '=== DELIVERY, PACKAGING & CARE POLICY ===',
+        settings.delivery_and_policy.trim(),
+      ].join('\n'),
+    );
   }
 
-  if (settings.payment_info.trim()) {
+  if (!prelaunch && settings.payment_info.trim()) {
     sections.push(['=== PAYMENT & ORDERING GUIDE ===', settings.payment_info.trim()].join('\n'));
   }
 
@@ -297,8 +394,9 @@ export async function buildChatbotSystemPrompt(
     sections.push(['=== FREQUENTLY ASKED QUESTIONS & STORE NOTES ===', settings.faq_knowledge.trim()].join('\n'));
   }
 
-  if (settings.include_live_catalog) {
+  if (!prelaunch && settings.include_live_catalog) {
     try {
+      const onlyRealFilter = catalogMode === 'auto' ? 'AND p.is_real_product = 1' : '';
       const [brandRow, categoriesRes, productsRes] = await Promise.all([
         db
           .prepare(
@@ -324,7 +422,7 @@ export async function buildChatbotSystemPrompt(
                     p.material, p.dimensions, p.price, p.stock
              FROM products p
              JOIN categories c ON c.slug = p.category_slug
-             WHERE p.is_published = 1 AND c.is_published = 1
+             WHERE p.is_published = 1 AND c.is_published = 1 ${onlyRealFilter}
              ORDER BY c.sort_order ASC, p.sort_order ASC, p.id ASC`,
           )
           .all<{
@@ -355,7 +453,7 @@ export async function buildChatbotSystemPrompt(
       }
       const prods = productsRes.results ?? [];
       if (prods.length > 0) {
-        storeLines.push('Published Products:');
+        storeLines.push('Live Available Products (ONLY offer products listed here):');
         for (const p of prods) {
           const stockText = p.stock > 0 ? `In Stock (${p.stock} available)` : 'Currently Out of Stock';
           const priceText = `৳${Math.round(p.price).toLocaleString('en-IN')} BDT`;
@@ -423,7 +521,7 @@ export async function buildChatbotSystemPrompt(
       '   - Start your response with the exact prefix: [[HANDOFF: brief 3-6 word reason]]',
       '   - Immediately after that prefix, write a warm, polite wait message based on the Configured Wait / Handoff Message Template, matched to the customer\'s language (English, Bangla, or Banglish).',
       '   - Example: [[HANDOFF: Custom studio appointment request]] ধন্যবাদ আপনার আগ্রহের জন্য! আপনার রিকোয়েস্টটি আমাদের গুলশান স্টুডিও স্পেশালিস্টের কাছে পাঠিয়ে দিয়েছি। অনুগ্রহ করে একটু অপেক্ষা করুন—আমাদের টিম খুব শীঘ্রই এখানেই রিপ্লাই দেবে।',
-      '5. Do NOT include [[HANDOFF]] when you CAN answer accurately from the knowledge base or live catalog.',
+      '5. Do NOT include [[HANDOFF]] when you CAN answer accurately from the Pre-Launch Message, knowledge base, or live catalog.',
     ].join('\n'),
   );
 
