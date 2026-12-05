@@ -4086,6 +4086,79 @@ async function upsertCustomerRecord(
     )
       .bind(normalized, cleanName, cleanEmail, cleanAddress, source, cleanNotes)
       .run();
+
+    const lowerAddr = cleanAddress.toLowerCase();
+    const inferredLocation = lowerAddr.includes('dhaka')
+      ? 'Dhaka, Bangladesh'
+      : lowerAddr.includes('chattogram') || lowerAddr.includes('chittagong')
+        ? 'Chattogram, Bangladesh'
+        : lowerAddr.includes('sylhet')
+          ? 'Sylhet, Bangladesh'
+          : cleanAddress
+            ? 'Bangladesh'
+            : '';
+    const inferredStatus = source === 'checkout_lead' ? 'Pending' : 'Active';
+    const inferredTier = source === 'order' ? 'Standard' : 'Prospect';
+
+    const existingContact = await env.DB.prepare(
+      `SELECT id FROM contacts
+       WHERE contact_type = 'Customer' AND phone = ? AND deleted_at IS NULL
+       LIMIT 1`,
+    )
+      .bind(normalized)
+      .first<{ id: number }>();
+
+    if (existingContact) {
+      await env.DB.prepare(
+        `UPDATE contacts
+         SET full_name = CASE WHEN ? != '' THEN ? ELSE full_name END,
+             email = CASE WHEN ? != '' THEN ? ELSE email END,
+             shipping_address = CASE WHEN ? != '' THEN ? ELSE shipping_address END,
+             country_city = CASE WHEN country_city = '' AND ? != '' THEN ? ELSE country_city END,
+             source = CASE WHEN ? = 'order' THEN 'order' ELSE source END,
+             status = CASE WHEN ? = 'order' THEN 'Active' ELSE status END,
+             customer_tier = CASE WHEN ? = 'order' AND customer_tier = 'Prospect' THEN 'Standard' ELSE customer_tier END,
+             notes = CASE WHEN ? != '' THEN ? ELSE notes END,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(
+          cleanName,
+          cleanName,
+          cleanEmail,
+          cleanEmail,
+          cleanAddress,
+          cleanAddress,
+          inferredLocation,
+          inferredLocation,
+          source,
+          source,
+          source,
+          cleanNotes,
+          cleanNotes,
+          existingContact.id,
+        )
+        .run();
+    } else {
+      await env.DB.prepare(
+        `INSERT INTO contacts (
+          contact_type, full_name, email, phone, country_city, status, source,
+          customer_tier, shipping_address, notes
+        ) VALUES ('Customer', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          cleanName,
+          cleanEmail,
+          normalized,
+          inferredLocation,
+          inferredStatus,
+          source,
+          inferredTier,
+          cleanAddress,
+          cleanNotes,
+        )
+        .run();
+    }
   } catch {
     // never let customer CRM sync disrupt checkout, chat, or inquiries
   }
@@ -4249,6 +4322,575 @@ async function handleAdminCustomers(request: Request, env: Env, idParam?: string
   }
 
   return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+// ---------- Contacts Database API (Customers, Manufacturers, Fashion Designers) ----------
+
+type ContactRole = 'Customer' | 'Manufacturer' | 'Fashion Designer';
+type ContactStatus = 'Active' | 'Pending';
+
+interface ContactDbRow {
+  id: number;
+  contact_type: ContactRole;
+  full_name: string;
+  email: string;
+  phone: string;
+  country_city: string;
+  status: ContactStatus;
+  source: CustomerSource;
+  customer_tier: string;
+  shipping_address: string;
+  company_name: string;
+  production_category: string;
+  moq: string;
+  brand_or_studio_name: string;
+  specialization: string;
+  portfolio_url: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+const VALID_CONTACT_ROLES: ContactRole[] = ['Customer', 'Manufacturer', 'Fashion Designer'];
+const VALID_CONTACT_STATUSES: ContactStatus[] = ['Active', 'Pending'];
+
+function sanitizePortfolioUrl(raw: string): string {
+  const trimmed = raw.trim().slice(0, 300);
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) return `https://${trimmed}`;
+  return '';
+}
+
+function escapeCsvField(val: unknown): string {
+  const s = String(val ?? '');
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function buildContactsQueryFilter(url: URL) {
+  const rawRole = (url.searchParams.get('role') || '').trim();
+  const role = VALID_CONTACT_ROLES.includes(rawRole as ContactRole) ? (rawRole as ContactRole) : '';
+  const search = (url.searchParams.get('search') || url.searchParams.get('q') || '').trim().toLowerCase();
+  const rawStatus = (url.searchParams.get('status') || '').trim();
+  const status = VALID_CONTACT_STATUSES.includes(rawStatus as ContactStatus) ? (rawStatus as ContactStatus) : '';
+  const countryCity = (url.searchParams.get('country_city') || '').trim();
+  const dateFrom = (url.searchParams.get('date_from') || '').trim();
+  const dateTo = (url.searchParams.get('date_to') || '').trim();
+
+  const conditions: string[] = ['deleted_at IS NULL'];
+  const binds: unknown[] = [];
+
+  if (role) {
+    conditions.push('contact_type = ?');
+    binds.push(role);
+  }
+  if (status) {
+    conditions.push('status = ?');
+    binds.push(status);
+  }
+  if (countryCity) {
+    conditions.push('LOWER(country_city) = LOWER(?)');
+    binds.push(countryCity);
+  }
+  if (search) {
+    conditions.push(
+      '(LOWER(full_name) LIKE ? OR LOWER(email) LIKE ? OR LOWER(phone) LIKE ? OR LOWER(company_name) LIKE ? OR LOWER(brand_or_studio_name) LIKE ?)',
+    );
+    const like = `%${search}%`;
+    binds.push(like, like, like, like, like);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+    conditions.push('created_at >= ?');
+    binds.push(`${dateFrom}T00:00:00.000Z`);
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    conditions.push('created_at <= ?');
+    binds.push(`${dateTo}T23:59:59.999Z`);
+  }
+
+  const rawSort = (url.searchParams.get('sort_by') || 'created_at').trim().toLowerCase();
+  const sortColumn =
+    rawSort === 'full_name' ? 'LOWER(full_name)' : rawSort === 'status' ? 'status' : 'created_at';
+  const rawOrder = (url.searchParams.get('order') || 'desc').trim().toLowerCase();
+  const orderDir = rawOrder === 'asc' ? 'ASC' : 'DESC';
+
+  const whereSql = `WHERE ${conditions.join(' AND ')}`;
+  const orderSql = `ORDER BY ${sortColumn} ${orderDir}, id DESC`;
+
+  return { whereSql, orderSql, binds };
+}
+
+async function handleAdminContacts(request: Request, env: Env, idParam?: string): Promise<Response> {
+  if (request.method === 'GET') {
+    const url = new URL(request.url);
+    const { whereSql, orderSql, binds } = buildContactsQueryFilter(url);
+
+    const rawPage = Number(url.searchParams.get('page') || '1');
+    const rawLimit = Number(url.searchParams.get('limit') || '25');
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const limit = [10, 25, 50, 100].includes(rawLimit) ? rawLimit : 25;
+    const offset = (page - 1) * limit;
+
+    const [totalRow, itemsRes, countsRes, locationsRes] = await Promise.all([
+      env.DB.prepare(`SELECT COUNT(*) AS cnt FROM contacts ${whereSql}`)
+        .bind(...binds)
+        .first<{ cnt: number }>(),
+      env.DB.prepare(`SELECT * FROM contacts ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
+        .bind(...binds, limit, offset)
+        .all<ContactDbRow>(),
+      env.DB.prepare(
+        `SELECT contact_type, COUNT(*) AS cnt
+         FROM contacts
+         WHERE deleted_at IS NULL
+         GROUP BY contact_type`,
+      ).all<{ contact_type: ContactRole; cnt: number }>(),
+      env.DB.prepare(
+        `SELECT DISTINCT country_city
+         FROM contacts
+         WHERE deleted_at IS NULL AND country_city != ''
+         ORDER BY country_city ASC
+         LIMIT 200`,
+      ).all<{ country_city: string }>(),
+    ]);
+
+    const counts: Record<'all' | ContactRole, number> = {
+      all: 0,
+      Customer: 0,
+      Manufacturer: 0,
+      'Fashion Designer': 0,
+    };
+    for (const row of countsRes.results ?? []) {
+      if (row.contact_type in counts) {
+        counts[row.contact_type] = row.cnt;
+        counts.all += row.cnt;
+      }
+    }
+
+    const total = totalRow?.cnt ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+
+    return jsonResponse(
+      {
+        items: itemsRes.results ?? [],
+        total,
+        page,
+        limit,
+        total_pages: totalPages,
+        counts,
+        locations: (locationsRes.results ?? []).map((l) => l.country_city),
+      },
+      200,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  if (request.method === 'POST') {
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    if (!payload) return jsonResponse({ detail: 'Invalid contact payload.' }, 400, request, env);
+
+    const rawType = typeof payload.contact_type === 'string' ? payload.contact_type.trim() : 'Customer';
+    const contactType: ContactRole = VALID_CONTACT_ROLES.includes(rawType as ContactRole)
+      ? (rawType as ContactRole)
+      : 'Customer';
+
+    const fullName = typeof payload.full_name === 'string' ? payload.full_name.trim().slice(0, 120) : '';
+    const email = typeof payload.email === 'string' ? payload.email.trim().slice(0, 140) : '';
+    const rawPhone = typeof payload.phone === 'string' ? payload.phone.trim() : '';
+    const phone = rawPhone ? normalizePhone(rawPhone) : '';
+    const countryCity = typeof payload.country_city === 'string' ? payload.country_city.trim().slice(0, 120) : '';
+    const rawStatus = typeof payload.status === 'string' ? payload.status.trim() : 'Active';
+    const status: ContactStatus = VALID_CONTACT_STATUSES.includes(rawStatus as ContactStatus)
+      ? (rawStatus as ContactStatus)
+      : 'Active';
+
+    const customerTier = typeof payload.customer_tier === 'string' && payload.customer_tier.trim()
+      ? payload.customer_tier.trim().slice(0, 40)
+      : 'Standard';
+    const shippingAddress = typeof payload.shipping_address === 'string' ? payload.shipping_address.trim().slice(0, 400) : '';
+    const companyName = typeof payload.company_name === 'string' ? payload.company_name.trim().slice(0, 140) : '';
+    const productionCategory =
+      typeof payload.production_category === 'string' ? payload.production_category.trim().slice(0, 120) : '';
+    const moq = typeof payload.moq === 'string' ? payload.moq.trim().slice(0, 80) : '';
+    const brandOrStudioName =
+      typeof payload.brand_or_studio_name === 'string' ? payload.brand_or_studio_name.trim().slice(0, 140) : '';
+    const specialization = typeof payload.specialization === 'string' ? payload.specialization.trim().slice(0, 120) : '';
+    const portfolioUrl = typeof payload.portfolio_url === 'string' ? sanitizePortfolioUrl(payload.portfolio_url) : '';
+    const notes = typeof payload.notes === 'string' ? payload.notes.trim().slice(0, 1000) : '';
+
+    if (!fullName && !phone && !email && !companyName && !brandOrStudioName) {
+      return jsonResponse(
+        { detail: 'Please provide at least a Phone Number, Email, Full Name, or Company/Studio Name.' },
+        400,
+        request,
+        env,
+      );
+    }
+    if (email && !EMAIL_RE.test(email)) {
+      return jsonResponse({ detail: 'Please enter a valid email address.' }, 400, request, env);
+    }
+    if (rawPhone && (!phone || phone.length < 7 || phone.length > 20)) {
+      return jsonResponse({ detail: 'Phone number must contain 7–20 digits.' }, 400, request, env);
+    }
+
+    // If adding a Customer with an already-existing active Customer phone, update that record instead of duplicating
+    if (contactType === 'Customer' && phone) {
+      const existing = await env.DB.prepare(
+        `SELECT id FROM contacts WHERE contact_type = 'Customer' AND phone = ? AND deleted_at IS NULL LIMIT 1`,
+      )
+        .bind(phone)
+        .first<{ id: number }>();
+      if (existing) {
+        await env.DB.prepare(
+          `UPDATE contacts
+           SET full_name = CASE WHEN ? != '' THEN ? ELSE full_name END,
+               email = CASE WHEN ? != '' THEN ? ELSE email END,
+               country_city = CASE WHEN ? != '' THEN ? ELSE country_city END,
+               status = ?,
+               customer_tier = CASE WHEN ? != '' THEN ? ELSE customer_tier END,
+               shipping_address = CASE WHEN ? != '' THEN ? ELSE shipping_address END,
+               notes = CASE WHEN ? != '' THEN ? ELSE notes END,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ?`,
+        )
+          .bind(
+            fullName,
+            fullName,
+            email,
+            email,
+            countryCity,
+            countryCity,
+            status,
+            customerTier,
+            customerTier,
+            shippingAddress,
+            shippingAddress,
+            notes,
+            notes,
+            existing.id,
+          )
+          .run();
+
+        const updated = await env.DB.prepare('SELECT * FROM contacts WHERE id = ?')
+          .bind(existing.id)
+          .first<ContactDbRow>();
+        return jsonResponse(updated, 200, request, env);
+      }
+    }
+
+    const inserted = await env.DB.prepare(
+      `INSERT INTO contacts (
+        contact_type, full_name, email, phone, country_city, status, source,
+        customer_tier, shipping_address,
+        company_name, production_category, moq,
+        brand_or_studio_name, specialization, portfolio_url, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        contactType,
+        fullName,
+        email,
+        phone,
+        countryCity,
+        status,
+        customerTier,
+        shippingAddress,
+        companyName,
+        productionCategory,
+        moq,
+        brandOrStudioName,
+        specialization,
+        portfolioUrl,
+        notes,
+      )
+      .run();
+
+    // Keep legacy customers table in sync for Customer records with phone numbers
+    if (contactType === 'Customer' && phone) {
+      try {
+        await env.DB.prepare(
+          `INSERT INTO customers (phone, name, email, address, source, notes)
+           VALUES (?, ?, ?, ?, 'manual', ?)
+           ON CONFLICT(phone) DO UPDATE SET
+             name = CASE WHEN excluded.name != '' THEN excluded.name ELSE customers.name END,
+             email = CASE WHEN excluded.email != '' THEN excluded.email ELSE customers.email END,
+             address = CASE WHEN excluded.address != '' THEN excluded.address ELSE customers.address END,
+             notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE customers.notes END,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+        )
+          .bind(phone, fullName, email, shippingAddress, notes)
+          .run();
+      } catch {
+        // non-blocking sync
+      }
+    }
+
+    const saved = await env.DB.prepare('SELECT * FROM contacts WHERE id = ?')
+      .bind(inserted.meta.last_row_id)
+      .first<ContactDbRow>();
+    return jsonResponse(saved, 201, request, env);
+  }
+
+  if ((request.method === 'PATCH' || request.method === 'PUT') && idParam) {
+    const contactId = Number(idParam);
+    if (!Number.isInteger(contactId) || contactId <= 0) {
+      return jsonResponse({ detail: 'Invalid contact ID.' }, 400, request, env);
+    }
+
+    const existing = await env.DB.prepare('SELECT * FROM contacts WHERE id = ? AND deleted_at IS NULL')
+      .bind(contactId)
+      .first<ContactDbRow>();
+    if (!existing) {
+      return jsonResponse({ detail: 'Contact not found.' }, 404, request, env);
+    }
+
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    if (!payload) return jsonResponse({ detail: 'Invalid update payload.' }, 400, request, env);
+
+    const nextType: ContactRole =
+      typeof payload.contact_type === 'string' && VALID_CONTACT_ROLES.includes(payload.contact_type.trim() as ContactRole)
+        ? (payload.contact_type.trim() as ContactRole)
+        : existing.contact_type;
+    const nextName = typeof payload.full_name === 'string' ? payload.full_name.trim().slice(0, 120) : existing.full_name;
+    const nextEmail = typeof payload.email === 'string' ? payload.email.trim().slice(0, 140) : existing.email;
+    if (nextEmail && !EMAIL_RE.test(nextEmail)) {
+      return jsonResponse({ detail: 'Please enter a valid email address.' }, 400, request, env);
+    }
+
+    let nextPhone = existing.phone;
+    if (typeof payload.phone === 'string') {
+      const trimmedPhone = payload.phone.trim();
+      if (!trimmedPhone) {
+        nextPhone = '';
+      } else {
+        const normalized = normalizePhone(trimmedPhone);
+        if (!normalized || normalized.length < 7 || normalized.length > 20) {
+          return jsonResponse({ detail: 'Phone number must contain 7–20 digits.' }, 400, request, env);
+        }
+        nextPhone = normalized;
+      }
+    }
+
+    const nextLocation =
+      typeof payload.country_city === 'string' ? payload.country_city.trim().slice(0, 120) : existing.country_city;
+    const nextStatus: ContactStatus =
+      typeof payload.status === 'string' && VALID_CONTACT_STATUSES.includes(payload.status.trim() as ContactStatus)
+        ? (payload.status.trim() as ContactStatus)
+        : existing.status;
+
+    const nextTier =
+      typeof payload.customer_tier === 'string' ? payload.customer_tier.trim().slice(0, 40) : existing.customer_tier;
+    const nextAddress =
+      typeof payload.shipping_address === 'string'
+        ? payload.shipping_address.trim().slice(0, 400)
+        : existing.shipping_address;
+    const nextCompany =
+      typeof payload.company_name === 'string' ? payload.company_name.trim().slice(0, 140) : existing.company_name;
+    const nextProdCat =
+      typeof payload.production_category === 'string'
+        ? payload.production_category.trim().slice(0, 120)
+        : existing.production_category;
+    const nextMoq = typeof payload.moq === 'string' ? payload.moq.trim().slice(0, 80) : existing.moq;
+    const nextStudio =
+      typeof payload.brand_or_studio_name === 'string'
+        ? payload.brand_or_studio_name.trim().slice(0, 140)
+        : existing.brand_or_studio_name;
+    const nextSpec =
+      typeof payload.specialization === 'string' ? payload.specialization.trim().slice(0, 120) : existing.specialization;
+    const nextPortfolio =
+      typeof payload.portfolio_url === 'string'
+        ? sanitizePortfolioUrl(payload.portfolio_url)
+        : existing.portfolio_url;
+    const nextNotes = typeof payload.notes === 'string' ? payload.notes.trim().slice(0, 1000) : existing.notes;
+
+    try {
+      await env.DB.prepare(
+        `UPDATE contacts
+         SET contact_type = ?, full_name = ?, email = ?, phone = ?, country_city = ?, status = ?,
+             customer_tier = ?, shipping_address = ?,
+             company_name = ?, production_category = ?, moq = ?,
+             brand_or_studio_name = ?, specialization = ?, portfolio_url = ?,
+             notes = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(
+          nextType,
+          nextName,
+          nextEmail,
+          nextPhone,
+          nextLocation,
+          nextStatus,
+          nextTier,
+          nextAddress,
+          nextCompany,
+          nextProdCat,
+          nextMoq,
+          nextStudio,
+          nextSpec,
+          nextPortfolio,
+          nextNotes,
+          contactId,
+        )
+        .run();
+    } catch {
+      return jsonResponse({ detail: 'Another active Customer already uses that phone number.' }, 409, request, env);
+    }
+
+    const updated = await env.DB.prepare('SELECT * FROM contacts WHERE id = ?')
+      .bind(contactId)
+      .first<ContactDbRow>();
+    return jsonResponse(updated, 200, request, env);
+  }
+
+  if (request.method === 'DELETE' && idParam) {
+    const contactId = Number(idParam);
+    if (!Number.isInteger(contactId) || contactId <= 0) {
+      return jsonResponse({ detail: 'Invalid contact ID.' }, 400, request, env);
+    }
+    const url = new URL(request.url);
+    if (url.searchParams.get('permanent') === '1') {
+      await env.DB.prepare('DELETE FROM contacts WHERE id = ?').bind(contactId).run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE contacts
+         SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ? AND deleted_at IS NULL`,
+      )
+        .bind(contactId)
+        .run();
+    }
+    return jsonResponse({ ok: true, id: contactId, deleted: true }, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+}
+
+async function handleAdminContactsBulk(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'POST') {
+    return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+  }
+  const payload = await parseJsonBody<Record<string, unknown>>(request);
+  if (!payload) return jsonResponse({ detail: 'Invalid bulk action payload.' }, 400, request, env);
+
+  const action = typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : '';
+  const rawIds: unknown[] = Array.isArray(payload.ids) ? payload.ids : [];
+  const ids = Array.from(
+    new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)),
+  ).slice(0, 200);
+
+  if (ids.length === 0) {
+    return jsonResponse({ detail: 'Select at least one contact.' }, 400, request, env);
+  }
+
+  const placeholders = ids.map(() => '?').join(', ');
+  if (action === 'activate' || action === 'pending') {
+    const nextStatus: ContactStatus = action === 'activate' ? 'Active' : 'Pending';
+    await env.DB.prepare(
+      `UPDATE contacts
+       SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+    )
+      .bind(nextStatus, ...ids)
+      .run();
+    return jsonResponse({ ok: true, affected: ids.length, status: nextStatus }, 200, request, env);
+  }
+
+  if (action === 'delete') {
+    await env.DB.prepare(
+      `UPDATE contacts
+       SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+    )
+      .bind(...ids)
+      .run();
+    return jsonResponse({ ok: true, affected: ids.length, deleted: true }, 200, request, env);
+  }
+
+  return jsonResponse({ detail: 'Unsupported bulk action.' }, 400, request, env);
+}
+
+async function handleAdminContactsExport(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET') {
+    return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
+  }
+  const url = new URL(request.url);
+  const { whereSql, orderSql, binds } = buildContactsQueryFilter(url);
+
+  const rowsRes = await env.DB.prepare(`SELECT * FROM contacts ${whereSql} ${orderSql} LIMIT 5000`)
+    .bind(...binds)
+    .all<ContactDbRow>();
+
+  const rows = rowsRes.results ?? [];
+  const headers = [
+    'ID',
+    'Role',
+    'Full Name',
+    'Email',
+    'Phone',
+    'Location',
+    'Status',
+    'Customer Tier',
+    'Shipping Address',
+    'Company Name',
+    'Production Category',
+    'MOQ',
+    'Brand / Studio Name',
+    'Specialization',
+    'Portfolio URL',
+    'Notes',
+    'Source',
+    'Created At',
+  ];
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(`${headers.map(escapeCsvField).join(',')}\n`));
+      for (const r of rows) {
+        const line = [
+          r.id,
+          r.contact_type,
+          r.full_name,
+          r.email,
+          r.phone,
+          r.country_city,
+          r.status,
+          r.customer_tier,
+          r.shipping_address,
+          r.company_name,
+          r.production_category,
+          r.moq,
+          r.brand_or_studio_name,
+          r.specialization,
+          r.portfolio_url,
+          r.notes,
+          r.source,
+          r.created_at,
+        ]
+          .map(escapeCsvField)
+          .join(',');
+        controller.enqueue(encoder.encode(`${line}\n`));
+      }
+      controller.close();
+    },
+  });
+
+  const dateTag = new Date().toISOString().slice(0, 10);
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...SECURITY_HEADERS,
+      ...corsHeaders(request, env),
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="manzoor-contacts-${dateTag}.csv"`,
+      'Cache-Control': 'no-store',
+    },
+  });
 }
 
 // ---------- Dynamic Sitemap, AI Catalog (/llms.txt), Merchant Feed & Edge GEO/SEO Injection ----------
@@ -4866,6 +5508,25 @@ export default {
       return handlePartialLead(request, env);
     }
 
+    // Admin Contacts alias (/api/admin/contacts* -> same Bearer-protected handlers as /api/v1/admin/contacts*)
+    if (pathname.startsWith('/api/admin/contacts')) {
+      const authError = requireAdmin(request, env);
+      if (authError) return authError;
+
+      if (pathname === '/api/admin/contacts/export' || pathname === '/api/admin/contacts/export/') {
+        return handleAdminContactsExport(request, env);
+      }
+      if (pathname === '/api/admin/contacts/bulk' || pathname === '/api/admin/contacts/bulk/') {
+        return handleAdminContactsBulk(request, env);
+      }
+      if (pathname === '/api/admin/contacts' || pathname === '/api/admin/contacts/') {
+        return handleAdminContacts(request, env);
+      }
+      const contactAliasMatch = pathname.match(/^\/api\/admin\/contacts\/(\d+)\/?$/);
+      if (contactAliasMatch) return handleAdminContacts(request, env, contactAliasMatch[1]);
+      return jsonResponse({ detail: 'Admin contacts endpoint not found.' }, 404, request, env);
+    }
+
     // Admin APIs (Bearer ADMIN_API_TOKEN)
     if (pathname.startsWith('/api/v1/admin/')) {
       const authError = requireAdmin(request, env);
@@ -4902,6 +5563,17 @@ export default {
       }
       const customerMatch = pathname.match(/^\/api\/v1\/admin\/customers\/(\d+)\/?$/);
       if (customerMatch) return handleAdminCustomers(request, env, customerMatch[1]);
+      if (pathname === '/api/v1/admin/contacts/export' || pathname === '/api/v1/admin/contacts/export/') {
+        return handleAdminContactsExport(request, env);
+      }
+      if (pathname === '/api/v1/admin/contacts/bulk' || pathname === '/api/v1/admin/contacts/bulk/') {
+        return handleAdminContactsBulk(request, env);
+      }
+      if (pathname === '/api/v1/admin/contacts' || pathname === '/api/v1/admin/contacts/') {
+        return handleAdminContacts(request, env);
+      }
+      const contactMatch = pathname.match(/^\/api\/v1\/admin\/contacts\/(\d+)\/?$/);
+      if (contactMatch) return handleAdminContacts(request, env, contactMatch[1]);
       if (pathname === '/api/v1/admin/tracking-settings' || pathname === '/api/v1/admin/tracking-settings/') {
         return handleAdminTrackingSettings(request, env);
       }

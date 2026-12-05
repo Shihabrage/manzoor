@@ -819,4 +819,111 @@ export const updateAdminCustomer = (
 export const deleteAdminCustomer = (token: string, id: number) =>
   request<{ detail: string }>(`/admin/customers/${id}/`, { method: 'DELETE' }, token);
 
+// Unified Contacts Database (Customers, Manufacturers, Fashion Designers)
+export type ContactRole = 'Customer' | 'Manufacturer' | 'Fashion Designer';
+export type ContactStatus = 'Active' | 'Pending';
+
+export type ContactRecord = {
+  id: number;
+  contact_type: ContactRole;
+  full_name: string;
+  email: string;
+  phone: string;
+  country_city: string;
+  status: ContactStatus;
+  source: CustomerSource;
+  customer_tier: string;
+  shipping_address: string;
+  company_name: string;
+  production_category: string;
+  moq: string;
+  brand_or_studio_name: string;
+  specialization: string;
+  portfolio_url: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContactsQueryParams = {
+  role?: 'All' | ContactRole;
+  search?: string;
+  status?: '' | ContactStatus;
+  country_city?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  limit?: 10 | 25 | 50 | 100;
+  sort_by?: 'created_at' | 'full_name' | 'status';
+  order?: 'asc' | 'desc';
+};
+
+export type ContactsListResponse = {
+  items: ContactRecord[];
+  total: number;
+  page: number;
+  limit: number;
+  total_pages: number;
+  counts: {
+    all: number;
+    Customer: number;
+    Manufacturer: number;
+    'Fashion Designer': number;
+  };
+  locations: string[];
+};
+
+function buildContactsQueryString(params?: ContactsQueryParams): string {
+  const sp = new URLSearchParams();
+  if (params?.role && params.role !== 'All') sp.set('role', params.role);
+  if (params?.search?.trim()) sp.set('search', params.search.trim());
+  if (params?.status) sp.set('status', params.status);
+  if (params?.country_city?.trim()) sp.set('country_city', params.country_city.trim());
+  if (params?.date_from?.trim()) sp.set('date_from', params.date_from.trim());
+  if (params?.date_to?.trim()) sp.set('date_to', params.date_to.trim());
+  if (params?.page) sp.set('page', String(params.page));
+  if (params?.limit) sp.set('limit', String(params.limit));
+  if (params?.sort_by) sp.set('sort_by', params.sort_by);
+  if (params?.order) sp.set('order', params.order);
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export const getAdminContacts = (token: string, params?: ContactsQueryParams) =>
+  request<ContactsListResponse>(`/admin/contacts${buildContactsQueryString(params)}`, undefined, token);
+
+export const createAdminContact = (token: string, payload: Partial<ContactRecord>) =>
+  request<ContactRecord>('/admin/contacts', { method: 'POST', body: JSON.stringify(payload) }, token);
+
+export const updateAdminContact = (token: string, id: number, payload: Partial<ContactRecord>) =>
+  request<ContactRecord>(`/admin/contacts/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }, token);
+
+export const deleteAdminContact = (token: string, id: number) =>
+  request<{ ok: boolean; id: number; deleted: boolean }>(`/admin/contacts/${id}`, { method: 'DELETE' }, token);
+
+export const bulkAdminContacts = (
+  token: string,
+  action: 'activate' | 'pending' | 'delete',
+  ids: number[],
+) =>
+  request<{ ok: boolean; affected: number }>(
+    '/admin/contacts/bulk',
+    { method: 'POST', body: JSON.stringify({ action, ids }) },
+    token,
+  );
+
+export async function exportAdminContactsCsv(token: string, params?: ContactsQueryParams): Promise<Blob> {
+  const response = await fetch(`${apiBase}/admin/contacts/export${buildContactsQueryString(params)}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'text/csv',
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`Export failed (${response.status}).`);
+  }
+  return response.blob();
+}
+
+
 

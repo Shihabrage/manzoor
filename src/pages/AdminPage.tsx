@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AdminChatbotTab } from '@/components/AdminChatbotTab';
-import { AdminCustomersTab } from '@/components/AdminCustomersTab';
+import { AdminContactsTab } from '@/components/AdminContactsTab';
 import { AdminImageManager } from '@/components/AdminImageManager';
 import { markAdminBrowser } from '@/lib/analytics';
 import {
@@ -36,7 +36,7 @@ import {
   getAdminBrand,
   getAdminCategories,
   getAdminChatbotSettings,
-  getAdminCustomers,
+  getAdminContacts,
   getAdminInquiries,
   getAdminLeads,
   getAdminMessageThreads,
@@ -71,7 +71,7 @@ import { useStore } from '@/lib/store-context';
 
 const AdminAnalyticsTab = lazy(() => import('@/components/AdminAnalyticsTab'));
 
-type Tab = 'stats' | 'analytics' | 'orders' | 'customers' | 'products' | 'categories' | 'messages' | 'chatbot' | 'brand' | 'inquiries';
+type Tab = 'stats' | 'analytics' | 'orders' | 'contacts' | 'products' | 'categories' | 'messages' | 'chatbot' | 'brand' | 'inquiries';
 const TOKEN_STORAGE_KEY = 'manzoor_admin_token_v1';
 
 function slugify(text: string): string {
@@ -92,7 +92,7 @@ export function AdminPage() {
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [pendingLeadsCount, setPendingLeadsCount] = useState(0);
-  const [customersCount, setCustomersCount] = useState(0);
+  const [contactsCount, setContactsCount] = useState(0);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -157,7 +157,7 @@ export function AdminPage() {
   const loadAll = useCallback(async (adminToken: string) => {
     setBusy(true);
     try {
-      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg, pendingLeads, customers] = await Promise.all([
+      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg, pendingLeads, contactsRes] = await Promise.all([
         getAdminStats(adminToken),
         getAdminOrders(adminToken),
         getAdminProducts(adminToken),
@@ -168,11 +168,11 @@ export function AdminPage() {
         getAdminNotificationStatus(adminToken).catch(() => null),
         getAdminChatbotSettings(adminToken).catch(() => null),
         getAdminLeads(adminToken, { status: 'Pending' }).catch(() => []),
-        getAdminCustomers(adminToken).catch(() => []),
+        getAdminContacts(adminToken, { page: 1, limit: 10 }).catch(() => null),
       ]);
       setStats(st);
       setPendingLeadsCount(pendingLeads.length);
-      setCustomersCount(customers.length);
+      setContactsCount(contactsRes?.counts.all ?? 0);
       setOrders(ord);
       if (knownOrderIdsRef.current === null) {
         knownOrderIdsRef.current = new Set(ord.map((o) => o.id));
@@ -549,7 +549,7 @@ export function AdminPage() {
     { id: 'stats', label: 'Statistics', icon: BarChart3 },
     { id: 'analytics', label: 'Data Analytics', icon: LineChart, badge: pendingLeadsCount },
     { id: 'orders', label: 'Orders', icon: ShoppingCart, badge: stats?.orders.pending },
-    { id: 'customers', label: 'Customers', icon: Users, badge: customersCount },
+    { id: 'contacts', label: 'Contacts Database', icon: Users, badge: contactsCount },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'categories', label: 'Categories', icon: FolderTree },
     { id: 'messages', label: 'Messages', icon: MessageSquare, badge: messageAlertCount },
@@ -709,12 +709,12 @@ export function AdminPage() {
           </Suspense>
         )}
 
-        {/* TAB: UNIFIED CUSTOMER DATABASE */}
-        {tab === 'customers' && (
-          <AdminCustomersTab
+        {/* TAB: CONTACTS DATABASE (CUSTOMERS, MANUFACTURERS & FASHION DESIGNERS) */}
+        {tab === 'contacts' && (
+          <AdminContactsTab
             token={token}
             showToast={showToast}
-            onCustomersCount={setCustomersCount}
+            onContactsCount={setContactsCount}
           />
         )}
 
