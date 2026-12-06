@@ -82,7 +82,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return 'BDT';
   });
 
-  const [cart, setCart] = useState<CartItem[]>(() => readJsonStorage<CartItem[]>(CART_KEY, []));
+  const [cart, setCart] = useState<CartItem[]>(() =>
+    readJsonStorage<CartItem[]>(CART_KEY, []).filter(
+      (item) => !['everyday-jewelry', 'jewelry', 'exclusive'].includes((item.category_slug || '').toLowerCase()),
+    ),
+  );
   const [wishlist, setWishlist] = useState<string[]>(() => readJsonStorage<string[]>(WISHLIST_KEY, []));
   const [cartOpen, setCartOpen] = useState(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
@@ -171,6 +175,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const addToCart = useCallback(
     (product: Product, quantity = 1, openDrawer = false) => {
+      if (['everyday-jewelry', 'jewelry', 'exclusive'].includes((product.category_slug || '').toLowerCase())) {
+        showToast('Exclusive pieces are available by private inquiry only.');
+        return;
+      }
       if (product.stock <= 0) {
         showToast(`${product.name} is currently reserved.`);
         return;

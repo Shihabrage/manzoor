@@ -119,7 +119,15 @@ export function Footer() {
       </div>
 
       <div className="border-t border-[#18382f] px-5 py-4 text-center text-[9px] uppercase tracking-[.16em] text-[#9ea79d]">
-        © {new Date().getFullYear()} MANZOOR (ManzoorBD) · Rooted in Gulshan, Dhaka · Quietly Yours
+        <span>© {new Date().getFullYear()} MANZOOR (ManzoorBD) · Rooted in Gulshan, Dhaka · Quietly Yours</span>
+        <span className="mx-2 text-[#426052]">·</span>
+        <a
+          href="/exclusive"
+          onClick={(e) => go(e, '/exclusive')}
+          className="text-[#9ea79d] transition hover:text-[#e3c88f]"
+        >
+          Exclusive
+        </a>
       </div>
     </footer>
   );

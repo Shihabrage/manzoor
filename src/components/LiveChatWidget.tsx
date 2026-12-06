@@ -20,7 +20,7 @@ const DEFAULT_CONFIG: PublicChatbotConfig = {
   bot_name: 'MANZOOR Concierge AI',
   welcome_message:
     'Assalamu Alaikum! Welcome to MANZOOR Concierge. Ask us anything about products, sizing, delivery, or your order.',
-  quick_replies: ['Handbags & Prices', 'Hijab Collection', 'Everyday Jewelry', 'Delivery & Payment', 'Track My Order'],
+  quick_replies: ['Hand Bags & Prices', 'Hijab Collection', 'Delivery & Payment', 'Track My Order'],
 };
 
 function getOrCreateSessionToken(): string {
@@ -260,7 +260,7 @@ export function LiveChatWidget() {
                 </p>
                 <h3 className="serif mt-1.5 text-2xl">Speak with our Gulshan Studio</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#b8b8ac]">
-                  Enter your mobile number to get instant answers about handbags, hijabs, jewelry, delivery, or your order.
+                  Enter your mobile number to get instant answers about hand bags, hijabs, delivery, or your order.
                 </p>
               </div>
 

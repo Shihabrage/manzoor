@@ -32,6 +32,7 @@ export interface Env {
   ADMIN_ORDER_WEBHOOK_URL?: string;
   META_PIXEL_ID?: string;
   META_CAPI_TOKEN?: string;
+  EXCLUSIVE_ACCESS_CODE?: string;
 }
 
 type BrandContentRow = {
@@ -78,6 +79,7 @@ type CategoryRow = {
   image_alt: string;
   sort_order: number;
   is_published: number;
+  is_exclusive?: number;
   product_count?: number;
 };
 
@@ -830,7 +832,7 @@ async function handleGetCategories(request: Request, env: Env): Promise<Response
             COUNT(CASE WHEN p.is_published = 1 THEN 1 END) AS product_count
      FROM categories c
      LEFT JOIN products p ON p.category_slug = c.slug
-     WHERE c.is_published = 1
+     WHERE c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
      GROUP BY c.id
      ORDER BY c.sort_order ASC, c.id ASC`,
   ).all<CategoryRow>();
@@ -847,7 +849,7 @@ async function handleGetProducts(request: Request, env: Env): Promise<Response> 
   const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
   const sort = (url.searchParams.get('sort') ?? 'featured').trim();
 
-  const where: string[] = ['p.is_published = 1', 'c.is_published = 1'];
+  const where: string[] = ['p.is_published = 1', 'c.is_published = 1', 'COALESCE(c.is_exclusive, 0) = 0'];
   const binds: unknown[] = [];
 
   if (category && category !== 'all') {
@@ -887,7 +889,7 @@ async function handleGetProductDetail(request: Request, env: Env, slug: string):
   const url = new URL(request.url);
   const requestedCategory = (url.searchParams.get('category') ?? '').trim().toLowerCase();
 
-  const where = ['p.slug = ?', 'p.is_published = 1', 'c.is_published = 1'];
+  const where = ['p.slug = ?', 'p.is_published = 1', 'c.is_published = 1', 'COALESCE(c.is_exclusive, 0) = 0'];
   const binds: unknown[] = [slug];
   if (requestedCategory && requestedCategory !== 'all') {
     where.push('p.category_slug = ?');
@@ -911,7 +913,7 @@ async function handleGetProductDetail(request: Request, env: Env, slug: string):
     return jsonResponse({ detail }, 404, request, env);
   }
 
-  const category = await env.DB.prepare('SELECT * FROM categories WHERE slug = ?')
+  const category = await env.DB.prepare('SELECT * FROM categories WHERE slug = ? AND COALESCE(is_exclusive, 0) = 0')
     .bind(row.category_slug)
     .first<CategoryRow>();
 
@@ -919,7 +921,7 @@ async function handleGetProductDetail(request: Request, env: Env, slug: string):
     `SELECT p.*, c.name AS category_name
      FROM products p
      JOIN categories c ON c.slug = p.category_slug
-     WHERE p.category_slug = ? AND p.slug != ? AND p.is_published = 1 AND c.is_published = 1
+     WHERE p.category_slug = ? AND p.slug != ? AND p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
      ORDER BY p.is_featured DESC, p.sort_order ASC, p.id ASC
      LIMIT 4`,
   )
@@ -1048,13 +1050,16 @@ async function handleCreateOrder(request: Request, env: Env, ctx: ExecutionConte
 
   for (const [slug, quantity] of qtyBySlug.entries()) {
     const product = await env.DB.prepare(
-      'SELECT * FROM products WHERE slug = ? AND is_published = 1',
+      `SELECT p.*
+       FROM products p
+       JOIN categories c ON c.slug = p.category_slug
+       WHERE p.slug = ? AND p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0`,
     )
       .bind(slug)
       .first<ProductRow>();
 
     if (!product) {
-      return jsonResponse({ detail: `Product "${slug}" is no longer available.` }, 400, request, env);
+      return jsonResponse({ detail: `Product "${slug}" is not available for direct checkout.` }, 400, request, env);
     }
     if (product.stock < quantity) {
       return jsonResponse(
@@ -1737,6 +1742,29 @@ async function handleServeMedia(request: Request, env: Env, rawKey: string): Pro
   const key = sanitizeMediaKey(decodeURIComponent(rawKey));
   if (!key) {
     return jsonResponse({ detail: 'Invalid media key.' }, 400, request, env);
+  }
+
+  // Gate media uploaded for Exclusive jewelry products so logged-out visitors cannot reach images directly
+  const mediaPattern = `%${key}%`;
+  const exclusiveAsset = await env.DB.prepare(
+    `SELECT 1 AS ok
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE (COALESCE(c.is_exclusive, 0) = 1 OR c.slug IN ('everyday-jewelry', 'jewelry'))
+       AND (p.image LIKE ? OR p.gallery_json LIKE ?)
+     LIMIT 1`,
+  )
+    .bind(mediaPattern, mediaPattern)
+    .first<{ ok: number }>();
+
+  if (exclusiveAsset) {
+    const unlocked = await isExclusiveUnlocked(request, env);
+    if (!unlocked) {
+      return jsonResponse({ detail: 'Not found.' }, 404, request, env, {
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+      });
+    }
   }
 
   // 1. Serve from R2 when configured
@@ -4893,6 +4921,259 @@ async function handleAdminContactsExport(request: Request, env: Env): Promise<Re
   });
 }
 
+// ---------- Exclusive Jewelry Vault (Server-Side Access Code + Zero-Price API) ----------
+
+const EXCLUSIVE_COOKIE_NAME = 'manzoor_exclusive_session';
+
+function isExclusiveRoutePath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return (
+    clean === '/exclusive' ||
+    clean.startsWith('/exclusive/') ||
+    clean === '/product/everyday-jewelry' ||
+    clean.startsWith('/product/everyday-jewelry/') ||
+    clean === '/product/jewelry' ||
+    clean.startsWith('/product/jewelry/')
+  );
+}
+
+function isExclusiveStaticImagePath(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  return lower.startsWith('/images/products/everyday-') || lower.startsWith('/images/products/jewelry-');
+}
+
+async function computeExclusiveCookieToken(secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('manzoor:exclusive:v1'));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function isExclusiveUnlocked(request: Request, env: Env): Promise<boolean> {
+  // Allow authenticated Admin requests (Bearer ADMIN_API_TOKEN) for admin preview/management
+  const adminToken = (env.ADMIN_API_TOKEN ?? '').trim();
+  if (adminToken) {
+    const authHeader = request.headers.get('Authorization') ?? '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (bearer && timingSafeEqual(bearer, adminToken)) return true;
+  }
+
+  const secret = (env.EXCLUSIVE_ACCESS_CODE ?? '').trim();
+  if (!secret) return false;
+
+  const cookies = parseCookieHeader(request.headers.get('Cookie') ?? '');
+  const token = (cookies[EXCLUSIVE_COOKIE_NAME] ?? '').trim();
+  if (!token) return false;
+
+  const expected = await computeExclusiveCookieToken(secret);
+  return timingSafeEqual(token, expected);
+}
+
+function buildExclusiveSetCookie(request: Request, value: string, maxAgeSeconds: number): string {
+  const isHttps = new URL(request.url).protocol === 'https:';
+  const parts = [
+    `${EXCLUSIVE_COOKIE_NAME}=${value}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function formatExclusiveProduct(row: ProductRow) {
+  let gallery: string[] = [];
+  try {
+    const parsed = JSON.parse(row.gallery_json);
+    if (Array.isArray(parsed)) {
+      gallery = parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+    }
+  } catch {
+    // ignore malformed gallery JSON
+  }
+  if (!gallery.length && row.image) gallery = [row.image];
+
+  // Strictly omit price, compare_at_price, and stock from Exclusive jewelry payloads
+  return {
+    id: row.id,
+    slug: row.slug,
+    sku: row.sku,
+    category_slug: 'exclusive',
+    category_name: 'Exclusive',
+    name: row.name,
+    subtitle: row.subtitle,
+    description: row.description,
+    material: row.material,
+    dimensions: row.dimensions,
+    price_display: 'Price on request',
+    image: row.image,
+    image_alt: row.image_alt,
+    gallery,
+    is_exclusive: true,
+    sort_order: row.sort_order,
+  };
+}
+
+async function handleExclusiveStatus(request: Request, env: Env): Promise<Response> {
+  const unlocked = await isExclusiveUnlocked(request, env);
+  return jsonResponse(
+    { unlocked },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+  );
+}
+
+async function handleExclusiveUnlock(request: Request, env: Env): Promise<Response> {
+  const expectedCode = (env.EXCLUSIVE_ACCESS_CODE ?? '').trim();
+  if (!expectedCode) {
+    return jsonResponse(
+      { detail: 'Private access is currently by concierge appointment only. Please request access via WhatsApp.' },
+      503,
+      request,
+      env,
+      { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+    );
+  }
+
+  const payload = await parseJsonBody<Record<string, unknown>>(request);
+  const submitted = typeof payload?.code === 'string' ? payload.code.trim() : '';
+  if (!submitted || !timingSafeEqual(submitted, expectedCode)) {
+    return jsonResponse(
+      { detail: 'Invalid invitation code. Please check your code or request private access.' },
+      401,
+      request,
+      env,
+      { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+    );
+  }
+
+  const token = await computeExclusiveCookieToken(expectedCode);
+  return jsonResponse(
+    { unlocked: true },
+    200,
+    request,
+    env,
+    {
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Set-Cookie': buildExclusiveSetCookie(request, token, 60 * 60 * 24),
+    },
+  );
+}
+
+async function handleExclusiveLock(request: Request, env: Env): Promise<Response> {
+  return jsonResponse(
+    { unlocked: false },
+    200,
+    request,
+    env,
+    {
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Set-Cookie': buildExclusiveSetCookie(request, '', 0),
+    },
+  );
+}
+
+async function handleGetExclusiveProducts(request: Request, env: Env): Promise<Response> {
+  const unlocked = await isExclusiveUnlocked(request, env);
+  if (!unlocked) {
+    return jsonResponse(
+      { unlocked: false, detail: 'Exclusive Collection — By invitation only.' },
+      401,
+      request,
+      env,
+      { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+    );
+  }
+
+  const rows = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE (COALESCE(c.is_exclusive, 0) = 1 OR c.slug IN ('everyday-jewelry', 'jewelry'))
+       AND p.is_published = 1
+     ORDER BY p.sort_order ASC, p.id ASC`,
+  ).all<ProductRow>();
+
+  return jsonResponse(
+    {
+      unlocked: true,
+      products: (rows.results ?? []).map(formatExclusiveProduct),
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+  );
+}
+
+async function handleGetExclusiveProductDetail(request: Request, env: Env, slug: string): Promise<Response> {
+  const unlocked = await isExclusiveUnlocked(request, env);
+  if (!unlocked) {
+    return jsonResponse(
+      { unlocked: false, detail: 'Exclusive Collection — By invitation only.' },
+      401,
+      request,
+      env,
+      { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+    );
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE p.slug = ?
+       AND (COALESCE(c.is_exclusive, 0) = 1 OR c.slug IN ('everyday-jewelry', 'jewelry'))
+       AND p.is_published = 1`,
+  )
+    .bind(slug)
+    .first<ProductRow>();
+
+  if (!row) {
+    return jsonResponse({ detail: 'Exclusive piece not found.' }, 404, request, env, {
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+    });
+  }
+
+  const related = await env.DB.prepare(
+    `SELECT p.*, c.name AS category_name
+     FROM products p
+     JOIN categories c ON c.slug = p.category_slug
+     WHERE p.slug != ?
+       AND (COALESCE(c.is_exclusive, 0) = 1 OR c.slug IN ('everyday-jewelry', 'jewelry'))
+       AND p.is_published = 1
+     ORDER BY p.sort_order ASC, p.id ASC
+     LIMIT 4`,
+  )
+    .bind(row.slug)
+    .all<ProductRow>();
+
+  return jsonResponse(
+    {
+      unlocked: true,
+      product: formatExclusiveProduct(row),
+      related_products: (related.results ?? []).map(formatExclusiveProduct),
+    },
+    200,
+    request,
+    env,
+    { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+  );
+}
+
 // ---------- Dynamic Sitemap, AI Catalog (/llms.txt), Merchant Feed & Edge GEO/SEO Injection ----------
 
 const PAGE_CSP =
@@ -4901,12 +5182,14 @@ const PAGE_CSP =
 async function handleDynamicSitemap(env: Env): Promise<Response> {
   const origin = 'https://manzoorbd.com';
   const [cats, prods] = await Promise.all([
-    env.DB.prepare('SELECT slug FROM categories WHERE is_published = 1 ORDER BY sort_order ASC, id ASC').all<{ slug: string }>(),
+    env.DB.prepare(
+      'SELECT slug FROM categories WHERE is_published = 1 AND COALESCE(is_exclusive, 0) = 0 ORDER BY sort_order ASC, id ASC',
+    ).all<{ slug: string }>(),
     env.DB.prepare(
       `SELECT p.slug, p.category_slug, p.updated_at
        FROM products p
        JOIN categories c ON c.slug = p.category_slug
-       WHERE p.is_published = 1 AND c.is_published = 1
+       WHERE p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
        ORDER BY p.sort_order ASC, p.id ASC`,
     ).all<{ slug: string; category_slug: string; updated_at: string }>(),
   ]);
@@ -4935,7 +5218,9 @@ async function handleDynamicSitemap(env: Env): Promise<Response> {
 async function handleLlmsTxt(env: Env, detailed: boolean): Promise<Response> {
   const origin = 'https://manzoorbd.com';
   const [cats, prods] = await Promise.all([
-    env.DB.prepare('SELECT slug, name, description FROM categories WHERE is_published = 1 ORDER BY sort_order ASC, id ASC').all<{
+    env.DB.prepare(
+      'SELECT slug, name, description FROM categories WHERE is_published = 1 AND COALESCE(is_exclusive, 0) = 0 ORDER BY sort_order ASC, id ASC',
+    ).all<{
       slug: string;
       name: string;
       description: string;
@@ -4944,7 +5229,7 @@ async function handleLlmsTxt(env: Env, detailed: boolean): Promise<Response> {
       `SELECT p.*, c.name AS category_name
        FROM products p
        JOIN categories c ON c.slug = p.category_slug
-       WHERE p.is_published = 1 AND c.is_published = 1
+       WHERE p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
        ORDER BY c.sort_order ASC, p.sort_order ASC, p.id ASC`,
     ).all<ProductRow>(),
   ]);
@@ -4952,7 +5237,7 @@ async function handleLlmsTxt(env: Env, detailed: boolean): Promise<Response> {
   const lines: string[] = [
     '# MANZOOR (manzoorbd.com)',
     '',
-    '> Luxury Bangladeshi women’s handbags, heritage silk & cashmere hijabs, and minimalist everyday jewelry crafted for quiet elegance in Gulshan, Dhaka, Bangladesh.',
+    '> Luxury Bangladeshi women’s hand bags and heritage silk & cashmere hijabs crafted for quiet elegance in Gulshan, Dhaka, Bangladesh.',
     '',
     '## Key Brand Facts',
     '- **Official Website:** https://manzoorbd.com/',
@@ -5027,7 +5312,7 @@ async function handleMerchantFeed(env: Env): Promise<Response> {
     `SELECT p.*, c.name AS category_name
      FROM products p
      JOIN categories c ON c.slug = p.category_slug
-     WHERE p.is_published = 1 AND c.is_published = 1
+     WHERE p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
      ORDER BY c.sort_order ASC, p.sort_order ASC, p.id ASC`,
   ).all<ProductRow>();
 
@@ -5061,7 +5346,7 @@ async function handleMerchantFeed(env: Env): Promise<Response> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">
   <channel>
-    <title>MANZOOR — Luxury Women's Handbags, Hijab &amp; Everyday Jewelry</title>
+    <title>MANZOOR — Luxury Women's Hand Bags &amp; Hijab</title>
     <link>${origin}</link>
     <description>Official product feed for MANZOOR (Gulshan, Dhaka, Bangladesh).</description>
 ${itemsXml}
@@ -5091,6 +5376,7 @@ function injectMetaTags(
     canonicalUrl: string;
     imageUrl: string;
     ogType?: string;
+    noindex?: boolean;
     jsonLdBlocks?: unknown[];
     noscriptHtml?: string;
   },
@@ -5100,10 +5386,12 @@ function injectMetaTags(
   const url = escapeHtml(meta.canonicalUrl);
   const img = escapeHtml(meta.imageUrl);
   const ogType = escapeHtml(meta.ogType ?? 'website');
+  const robotsVal = meta.noindex ? 'noindex, nofollow' : 'index, follow';
 
   let out = html
     .replace(/<title>[^<]*<\/title>/i, `<title>${title}</title>`)
     .replace(/<meta name="description" content="[^"]*"\s*\/?>/i, `<meta name="description" content="${desc}" />`)
+    .replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, `<meta name="robots" content="${robotsVal}" />`)
     .replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${url}" />`)
     .replace(/<meta property="og:url" content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${url}" />`)
     .replace(/<meta property="og:title" content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${title}" />`)
@@ -5131,10 +5419,11 @@ function injectMetaTags(
 async function handleProductPageHtml(request: Request, env: Env, pathname: string): Promise<Response | null> {
   if (!env.ASSETS) return null;
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
+  const isExclusive = isExclusiveRoutePath(cleanPath);
   const isHome = cleanPath === '/';
-  const detailMatch = cleanPath.match(/^\/product\/([^/]+)\/([^/]+)$/);
-  const categoryMatch = cleanPath.match(/^\/product\/([^/]+)$/);
-  if (!isHome && !detailMatch && !categoryMatch) return null;
+  const detailMatch = !isExclusive ? cleanPath.match(/^\/product\/([^/]+)\/([^/]+)$/) : null;
+  const categoryMatch = !isExclusive ? cleanPath.match(/^\/product\/([^/]+)$/) : null;
+  if (!isExclusive && !isHome && !detailMatch && !categoryMatch) return null;
 
   const assetReq = new Request(new URL('/index.html', request.url), { method: 'GET' });
   const assetRes = await env.ASSETS.fetch(assetReq);
@@ -5149,25 +5438,34 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
     canonicalUrl: string;
     imageUrl: string;
     ogType?: string;
+    noindex?: boolean;
     jsonLdBlocks?: unknown[];
     noscriptHtml?: string;
   } | null = null;
 
-  if (isHome) {
+  if (isExclusive) {
+    meta = {
+      title: 'Exclusive Collection — By Invitation Only | MANZOOR',
+      description: 'Exclusive Collection — By invitation only. Request private access from MANZOOR Gulshan, Dhaka.',
+      canonicalUrl: `${origin}/exclusive`,
+      imageUrl: `${origin}/images/og-cover.jpg`,
+      noindex: true,
+    };
+  } else if (isHome) {
     const prods = await env.DB.prepare(
       `SELECT p.*, c.name AS category_name
        FROM products p
        JOIN categories c ON c.slug = p.category_slug
-       WHERE p.is_published = 1 AND c.is_published = 1
+       WHERE p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
        ORDER BY p.is_featured DESC, p.sort_order ASC, p.id ASC
        LIMIT 12`,
     ).all<ProductRow>();
     const items = (prods.results ?? []).map(formatProduct);
 
     meta = {
-      title: 'MANZOOR (ManzoorBD) — Luxury Handbags, Hijab & Everyday Jewelry | Gulshan, Dhaka',
+      title: 'MANZOOR (ManzoorBD) — Luxury Hand Bags & Hijab | Gulshan, Dhaka',
       description:
-        'Official MANZOOR (ManzoorBD) store in Gulshan, Dhaka: architectural full-grain leather handbags, heritage silk & cashmere hijabs, and everyday bracelets, payels & rings with Dhaka Open-Box COD and complimentary Bangladesh delivery.',
+        'Official MANZOOR (ManzoorBD) store in Gulshan, Dhaka: architectural full-grain leather hand bags and heritage silk & cashmere hijabs with Dhaka Open-Box COD and complimentary Bangladesh delivery.',
       canonicalUrl: `${origin}/`,
       imageUrl: `${origin}/images/og-cover.jpg`,
       jsonLdBlocks: [
@@ -5202,7 +5500,7 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
           })),
         },
       ],
-      noscriptHtml: `<main><h1>MANZOOR — Gulshan, Dhaka, Bangladesh</h1><p>Luxury women's handbags, silk &amp; cashmere hijabs, and minimalist everyday jewelry with complimentary delivery across Bangladesh, Dhaka Open-Box Cash on Delivery, bKash, and worldwide shipping.</p><ul>${items
+      noscriptHtml: `<main><h1>MANZOOR — Gulshan, Dhaka, Bangladesh</h1><p>Luxury women's hand bags and silk &amp; cashmere hijabs with complimentary delivery across Bangladesh, Dhaka Open-Box Cash on Delivery, bKash, and worldwide shipping.</p><ul>${items
         .map(
           (p) =>
             `<li><a href="/product/${escapeHtml(p.category_slug)}/${escapeHtml(p.slug)}">${escapeHtml(p.name)}</a> — ৳${Math.round(p.price).toLocaleString('en-IN')} (${escapeHtml(p.category_name)})</li>`,
@@ -5216,7 +5514,7 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
       `SELECT p.*, c.name AS category_name
        FROM products p
        JOIN categories c ON c.slug = p.category_slug
-       WHERE p.slug = ? AND p.category_slug = ? AND p.is_published = 1 AND c.is_published = 1`,
+       WHERE p.slug = ? AND p.category_slug = ? AND p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0`,
     )
       .bind(prodSlug, catSlug)
       .first<ProductRow>();
@@ -5314,14 +5612,14 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
         `SELECT p.*, c.name AS category_name
          FROM products p
          JOIN categories c ON c.slug = p.category_slug
-         WHERE p.is_published = 1 AND c.is_published = 1
+         WHERE p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
          ORDER BY c.sort_order ASC, p.sort_order ASC`,
       ).all<ProductRow>();
       const items = (prods.results ?? []).map(formatProduct);
       meta = {
-        title: 'All Creations — Handbags, Hijab & Everyday Jewelry | MANZOOR',
+        title: 'All Creations — Hand Bags & Hijab | MANZOOR',
         description:
-          'Explore MANZOOR creations rooted in Gulshan, Dhaka: full-grain calfskin handbags, modest silk & cashmere hijabs, and everyday loose hand bracelets, payels & hand rings.',
+          'Explore MANZOOR creations rooted in Gulshan, Dhaka: full-grain calfskin hand bags and modest silk & cashmere hijabs.',
         canonicalUrl: `${origin}/product/all`,
         imageUrl: `${origin}/images/og-cover.jpg`,
         jsonLdBlocks: [
@@ -5350,14 +5648,14 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
       };
     } else {
       const [cat, catProds] = await Promise.all([
-        env.DB.prepare('SELECT * FROM categories WHERE slug = ? AND is_published = 1')
+        env.DB.prepare('SELECT * FROM categories WHERE slug = ? AND is_published = 1 AND COALESCE(is_exclusive, 0) = 0')
           .bind(catSlug)
           .first<CategoryRow>(),
         env.DB.prepare(
           `SELECT p.*, c.name AS category_name
            FROM products p
            JOIN categories c ON c.slug = p.category_slug
-           WHERE p.category_slug = ? AND p.is_published = 1 AND c.is_published = 1
+           WHERE p.category_slug = ? AND p.is_published = 1 AND c.is_published = 1 AND COALESCE(c.is_exclusive, 0) = 0
            ORDER BY p.sort_order ASC, p.id ASC`,
         )
           .bind(catSlug)
@@ -5412,7 +5710,12 @@ async function handleProductPageHtml(request: Request, env: Env, pathname: strin
   const finalHtml = meta ? injectMetaTags(baseHtml, meta) : baseHtml;
   const headers = new Headers(assetRes.headers);
   headers.set('Content-Type', 'text/html; charset=utf-8');
-  headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  if (isExclusive) {
+    headers.set('Cache-Control', 'no-store');
+    headers.set('X-Robots-Tag', 'noindex, nofollow');
+  } else {
+    headers.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  }
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     headers.set(k, v);
   }
@@ -5452,8 +5755,45 @@ export default {
       return handleMerchantFeed(env);
     }
 
+    // Server-side gate for static jewelry images so logged-out visitors cannot access them directly
+    if (isExclusiveStaticImagePath(pathname) && (request.method === 'GET' || request.method === 'HEAD')) {
+      const unlocked = await isExclusiveUnlocked(request, env);
+      if (!unlocked) {
+        return jsonResponse({ detail: 'Not found.' }, 404, request, env, {
+          'Cache-Control': 'no-store',
+          'X-Robots-Tag': 'noindex, nofollow',
+        });
+      }
+      if (env.ASSETS) {
+        const assetRes = await env.ASSETS.fetch(request);
+        const headers = new Headers(assetRes.headers);
+        headers.set('Cache-Control', 'private, no-store');
+        headers.set('X-Robots-Tag', 'noindex, nofollow');
+        return new Response(assetRes.body, { status: assetRes.status, headers });
+      }
+      return jsonResponse({ detail: 'Not found.' }, 404, request, env);
+    }
+
     if (pathname.startsWith('/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
       return handleServeMedia(request, env, pathname.slice('/media/'.length));
+    }
+
+    // Exclusive Vault APIs (server-side access code + HttpOnly cookie, zero prices)
+    if ((pathname === '/api/v1/exclusive/status' || pathname === '/api/v1/exclusive/status/') && request.method === 'GET') {
+      return handleExclusiveStatus(request, env);
+    }
+    if ((pathname === '/api/v1/exclusive/unlock' || pathname === '/api/v1/exclusive/unlock/') && request.method === 'POST') {
+      return handleExclusiveUnlock(request, env);
+    }
+    if ((pathname === '/api/v1/exclusive/lock' || pathname === '/api/v1/exclusive/lock/') && request.method === 'POST') {
+      return handleExclusiveLock(request, env);
+    }
+    if ((pathname === '/api/v1/exclusive/products' || pathname === '/api/v1/exclusive/products/') && request.method === 'GET') {
+      return handleGetExclusiveProducts(request, env);
+    }
+    const exclusiveDetailMatch = pathname.match(/^\/api\/v1\/exclusive\/products\/([^/]+)\/?$/);
+    if (exclusiveDetailMatch && request.method === 'GET') {
+      return handleGetExclusiveProductDetail(request, env, decodeURIComponent(exclusiveDetailMatch[1]));
     }
 
     // Public Storefront APIs
@@ -5642,7 +5982,10 @@ export default {
       return jsonResponse({ detail: 'Not found.' }, 404, request, env);
     }
 
-    if ((pathname === '/' || pathname.startsWith('/product/')) && (request.method === 'GET' || request.method === 'HEAD')) {
+    if (
+      (pathname === '/' || pathname.startsWith('/product/') || isExclusiveRoutePath(pathname)) &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
       const seoRes = await handleProductPageHtml(request, env, pathname);
       if (seoRes) return seoRes;
     }

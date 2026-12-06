@@ -352,9 +352,6 @@ export const AVAILABLE_PRODUCT_IMAGES = [
   '/images/products/scarf-jamdani-silk.webp',
   '/images/products/scarf-emerald-shawl.webp',
   '/images/products/scarf-champagne-stole.webp',
-  '/images/products/everyday-seoul-bracelet-v2.webp',
-  '/images/products/everyday-gold-payel.webp',
-  '/images/products/everyday-hand-rings.webp',
 ];
 
 export const DEFAULT_BRAND_CONTENT: BrandContent = {
@@ -364,15 +361,15 @@ export const DEFAULT_BRAND_CONTENT: BrandContent = {
   hero_eyebrow: 'The MANZOOR collection · Gulshan, Dhaka',
   hero_title: 'The art of carrying',
   hero_accent: 'beautifully.',
-  hero_description: 'A considered collection of women’s handbags, modest hijabs, and everyday jewelry—shaped by quiet confidence, enduring design, and the artistry of Bangladesh.',
+  hero_description: 'A considered collection of women’s hand bags and modest hijabs—shaped by quiet confidence, enduring design, and the artistry of Bangladesh.',
   hero_image: '/images/products/bag-emerald-flap-tote.webp',
   hero_image_alt: 'Deep emerald structured calfskin leather handbag with tailored front flip cover on travertine stone',
   collection_eyebrow: 'Curated by category',
   collection_heading: 'Shop the collection',
-  collection_description: 'Explore our three signature collections—handcrafted leather handbags, modest hijabs, and everyday bracelets, payels & hand rings backed by complimentary lifetime care.',
+  collection_description: 'Explore our two signature collections—handcrafted leather hand bags and modest silk & cashmere hijabs, backed by complimentary lifetime care.',
   story_eyebrow: 'Our point of view',
   story_heading: 'Beautifully made. Unmistakably yours.',
-  story_body: 'MANZOOR is a Dhaka luxury house rooted in Gulshan and devoted to permanence: full-grain Italian and Tuscan leather handbags, breathable Jamdani silk and cashmere hijabs, and delicate everyday gold-vermeil bracelets, leg payels, and hand rings crafted for Bangladeshi women. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime care.',
+  story_body: 'MANZOOR is a Dhaka luxury house rooted in Gulshan and devoted to permanence: full-grain Italian and Tuscan leather hand bags and breathable Jamdani silk and cashmere hijabs crafted for Bangladeshi women. Every numbered piece is priced transparently for enduring value and accompanied by complimentary lifetime care.',
   story_image: '/images/products/scarf-jamdani-silk.webp',
   story_image_alt: 'Handwoven deep wine and antique-gold Jamdani silk hijab and scarf',
   contact_heading: 'The finest details speak softly.',
@@ -924,6 +921,54 @@ export async function exportAdminContactsCsv(token: string, params?: ContactsQue
   }
   return response.blob();
 }
+
+// Exclusive Vault (Private Jewelry — Server-Side Code + Zero Prices)
+export type ExclusiveProduct = {
+  id: number;
+  slug: string;
+  sku: string;
+  category_slug: 'exclusive';
+  category_name: 'Exclusive';
+  name: string;
+  subtitle: string;
+  description: string;
+  material: string;
+  dimensions: string;
+  price_display: 'Price on request';
+  image: string;
+  image_alt: string;
+  gallery: string[];
+  is_exclusive: true;
+  sort_order: number;
+};
+
+export const getExclusiveStatus = () =>
+  request<{ unlocked: boolean }>('/exclusive/status/', { credentials: 'same-origin' });
+
+export const unlockExclusive = (code: string) =>
+  request<{ unlocked: boolean }>('/exclusive/unlock/', {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: JSON.stringify({ code }),
+  });
+
+export const lockExclusive = () =>
+  request<{ unlocked: boolean }>('/exclusive/lock/', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+
+export const getExclusiveProducts = () =>
+  request<{ unlocked: boolean; products: ExclusiveProduct[] }>('/exclusive/products/', {
+    credentials: 'same-origin',
+  });
+
+export const getExclusiveProductDetail = (slug: string) =>
+  request<{ unlocked: boolean; product: ExclusiveProduct; related_products: ExclusiveProduct[] }>(
+    `/exclusive/products/${encodeURIComponent(slug)}/`,
+    { credentials: 'same-origin' },
+  );
+
 
 
 

@@ -6,6 +6,7 @@ export function usePageMeta(meta: {
   title: string;
   description: string;
   canonicalPath: string;
+  noindex?: boolean;
   jsonLd?: Record<string, unknown> | null;
 }) {
   useEffect(() => {
@@ -13,6 +14,15 @@ export function usePageMeta(meta: {
 
     const descEl = document.querySelector('meta[name="description"]');
     if (descEl) descEl.setAttribute('content', meta.description);
+
+    const robotsValue = meta.noindex ? 'noindex, nofollow' : 'index, follow';
+    let robotsEl = document.querySelector('meta[name="robots"]');
+    if (!robotsEl) {
+      robotsEl = document.createElement('meta');
+      robotsEl.setAttribute('name', 'robots');
+      document.head.appendChild(robotsEl);
+    }
+    robotsEl.setAttribute('content', robotsValue);
 
     const canonicalUrl = `${ORIGIN}${meta.canonicalPath.startsWith('/') ? meta.canonicalPath : `/${meta.canonicalPath}`}`;
     const canonicalEl = document.querySelector('link[rel="canonical"]');
@@ -42,5 +52,5 @@ export function usePageMeta(meta: {
       const el = document.getElementById('manzoor-dynamic-jsonld');
       if (el) el.remove();
     };
-  }, [meta.title, meta.description, meta.canonicalPath, meta.jsonLd]);
+  }, [meta.title, meta.description, meta.canonicalPath, meta.noindex, meta.jsonLd]);
 }

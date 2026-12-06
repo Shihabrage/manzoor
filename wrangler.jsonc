@@ -23,7 +23,11 @@
       "/llms.txt",
       "/llms-full.txt",
       "/merchant-feed.xml",
-      "/product/*"
+      "/product/*",
+      "/exclusive",
+      "/exclusive/*",
+      "/images/products/everyday-*",
+      "/images/products/jewelry-*"
     ]
   },
   "vars": {
