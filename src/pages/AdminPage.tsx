@@ -4,9 +4,11 @@ import {
   BarChart3,
   Bell,
   Bot,
+  Copy,
   FolderTree,
   Inbox,
   LineChart,
+  Lock,
   LogOut,
   MessageSquare,
   Package,
@@ -37,6 +39,7 @@ import {
   getAdminCategories,
   getAdminChatbotSettings,
   getAdminContacts,
+  getAdminExclusiveSettings,
   getAdminInquiries,
   getAdminLeads,
   getAdminMessageThreads,
@@ -50,6 +53,7 @@ import {
   sendAdminTestNotification,
   updateAdminBrand,
   updateAdminCategory,
+  updateAdminExclusiveSettings,
   updateAdminInquiry,
   updateAdminOrder,
   updateAdminProduct,
@@ -57,6 +61,7 @@ import {
   verifyAdminToken,
   type AdminChatbotSettings,
   type AdminChatThread,
+  type AdminExclusiveSettings,
   type AdminInquiryRecord,
   type AdminNotificationStatus,
   type AdminStats,
@@ -105,6 +110,9 @@ export function AdminPage() {
   const [inquiries, setInquiries] = useState<AdminInquiryRecord[]>([]);
   const [brandForm, setBrandForm] = useState<BrandContent>(brand);
   const [notifStatus, setNotifStatus] = useState<AdminNotificationStatus | null>(null);
+  const [exclusiveSettings, setExclusiveSettings] = useState<AdminExclusiveSettings | null>(null);
+  const [exclusiveCodeDraft, setExclusiveCodeDraft] = useState('');
+  const [savingExclusiveCode, setSavingExclusiveCode] = useState(false);
   const [testingNotif, setTestingNotif] = useState(false);
   const [newOrderAlert, setNewOrderAlert] = useState<OrderRecord | null>(null);
   const [busy, setBusy] = useState(false);
@@ -157,7 +165,7 @@ export function AdminPage() {
   const loadAll = useCallback(async (adminToken: string) => {
     setBusy(true);
     try {
-      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg, pendingLeads, contactsRes] = await Promise.all([
+      const [st, ord, prod, cat, thr, inq, adminBrand, nStatus, botCfg, pendingLeads, contactsRes, exclCfg] = await Promise.all([
         getAdminStats(adminToken),
         getAdminOrders(adminToken),
         getAdminProducts(adminToken),
@@ -169,6 +177,7 @@ export function AdminPage() {
         getAdminChatbotSettings(adminToken).catch(() => null),
         getAdminLeads(adminToken, { status: 'Pending' }).catch(() => []),
         getAdminContacts(adminToken, { page: 1, limit: 10 }).catch(() => null),
+        getAdminExclusiveSettings(adminToken).catch(() => null),
       ]);
       setStats(st);
       setPendingLeadsCount(pendingLeads.length);
@@ -186,6 +195,7 @@ export function AdminPage() {
       setBrandForm(adminBrand);
       if (nStatus) setNotifStatus(nStatus);
       if (botCfg) setChatbotSettings(botCfg);
+      if (exclCfg) setExclusiveSettings(exclCfg);
       markAdminBrowser(true);
       setAuthReady(true);
     } catch (err) {
@@ -1801,6 +1811,122 @@ export function AdminPage() {
                   Live Dashboard Auto-Alert: <strong className="text-[#b9d9ba]">Active (15s live check)</strong>
                 </p>
               </div>
+            </div>
+
+            {/* Exclusive Collection Private Vault Invitation Code */}
+            <div className="mt-6 border border-[#d3b46e]/40 bg-[#041f19] p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="mono flex items-center gap-1.5 text-[9px] uppercase tracking-[.18em] text-[#d0ae68]">
+                    <Lock size={11} /> Private Jewelry Vault
+                  </p>
+                  <h3 className="serif mt-1 text-2xl text-[#f3eddf]">Exclusive Collection Invitation Code</h3>
+                  <p className="mt-1 text-[11px] text-[#c5c3b6]">
+                    Rotate the server-verified access code for{' '}
+                    <span className="mono text-[#e3c88f]">https://manzoorbd.com/exclusive</span>. Rotating the code immediately
+                    invalidates older visitor sessions.
+                  </p>
+                </div>
+                <span
+                  className={`mono border px-2.5 py-1 text-[10px] uppercase tracking-[.14em] ${
+                    exclusiveSettings?.configured
+                      ? 'border-[#7ec48f]/40 bg-[#0a3629] text-[#b9d9ba]'
+                      : 'border-[#d3b46e]/40 bg-[#2b2211] text-[#e3c88f]'
+                  }`}
+                >
+                  {exclusiveSettings?.configured
+                    ? exclusiveSettings.source === 'admin'
+                      ? 'Active · Custom Admin Code'
+                      : 'Active · Environment Secret'
+                    : 'Locked · No Code Set'}
+                </span>
+              </div>
+
+              <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+                <label className="block flex-1">
+                  <span className="text-[11px] text-[#c5c3b6]">Set or Rotate Invitation Code (min 4 characters)</span>
+                  <input
+                    type="text"
+                    value={exclusiveCodeDraft}
+                    onChange={(e) => setExclusiveCodeDraft(e.target.value)}
+                    placeholder="Enter new private invitation code"
+                    autoComplete="off"
+                    className="mt-1 w-full border border-[#315348] bg-[#031c17] px-3 py-2 text-xs text-[#f3eddf] placeholder:text-[#7f8c83]"
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={savingExclusiveCode || exclusiveCodeDraft.trim().length < 4}
+                    onClick={async () => {
+                      const trimmed = exclusiveCodeDraft.trim();
+                      if (trimmed.length < 4) return;
+                      setSavingExclusiveCode(true);
+                      setNotice('');
+                      try {
+                        const res = await updateAdminExclusiveSettings(token, trimmed);
+                        setExclusiveSettings({
+                          configured: res.configured,
+                          source: res.source,
+                          has_admin_override: res.has_admin_override,
+                          updated_at: new Date().toISOString(),
+                        });
+                        setExclusiveCodeDraft('');
+                        showToast('Exclusive invitation code updated!');
+                      } catch (err) {
+                        setNotice(err instanceof Error ? err.message : 'Failed to update invitation code.');
+                      } finally {
+                        setSavingExclusiveCode(false);
+                      }
+                    }}
+                    className="border border-[#d3b46e] bg-[#d3b46e] px-4 py-2 text-[10px] font-semibold uppercase tracking-[.14em] text-[#031c17] disabled:opacity-50"
+                  >
+                    {savingExclusiveCode ? 'Saving…' : 'Save New Code'}
+                  </button>
+                  {exclusiveSettings?.has_admin_override && (
+                    <button
+                      type="button"
+                      disabled={savingExclusiveCode}
+                      onClick={async () => {
+                        setSavingExclusiveCode(true);
+                        setNotice('');
+                        try {
+                          const res = await updateAdminExclusiveSettings(token, '');
+                          setExclusiveSettings({
+                            configured: res.configured,
+                            source: res.source,
+                            has_admin_override: res.has_admin_override,
+                            updated_at: new Date().toISOString(),
+                          });
+                          showToast('Reverted to Cloudflare Environment Secret.');
+                        } catch (err) {
+                          setNotice(err instanceof Error ? err.message : 'Failed to reset invitation code.');
+                        } finally {
+                          setSavingExclusiveCode(false);
+                        }
+                      }}
+                      className="border border-[#315348] bg-[#031c17] px-3 py-2 text-[10px] uppercase tracking-[.14em] text-[#c5c3b6] hover:border-[#d3b46e] disabled:opacity-50"
+                    >
+                      Use Env Secret
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText('https://manzoorbd.com/exclusive');
+                      showToast('Copied https://manzoorbd.com/exclusive');
+                    }}
+                    className="inline-flex items-center gap-1.5 border border-[#315348] bg-[#031c17] px-3 py-2 text-[10px] uppercase tracking-[.14em] text-[#e3c88f] hover:border-[#d3b46e]"
+                  >
+                    <Copy size={12} /> Copy Link
+                  </button>
+                </div>
+              </div>
+              {exclusiveSettings?.updated_at && (
+                <p className="mt-2 text-[10px] text-[#9ea79d]">
+                  Last updated: {new Date(exclusiveSettings.updated_at).toLocaleString()}
+                </p>
+              )}
             </div>
           </form>
         )}

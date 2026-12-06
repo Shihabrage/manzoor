@@ -969,6 +969,24 @@ export const getExclusiveProductDetail = (slug: string) =>
     { credentials: 'same-origin' },
   );
 
+export type AdminExclusiveSettings = {
+  configured: boolean;
+  source: 'admin' | 'env' | 'none';
+  has_admin_override: boolean;
+  updated_at?: string;
+};
+
+export const getAdminExclusiveSettings = (token: string) =>
+  request<AdminExclusiveSettings>('/admin/exclusive-settings/', undefined, token);
+
+export const updateAdminExclusiveSettings = (token: string, access_code: string) =>
+  request<{ ok: boolean; configured: boolean; source: 'admin' | 'env' | 'none'; has_admin_override: boolean }>(
+    '/admin/exclusive-settings/',
+    { method: 'PUT', body: JSON.stringify({ access_code }) },
+    token,
+  );
+
+
 
 
 

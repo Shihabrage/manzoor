@@ -4956,6 +4956,20 @@ async function computeExclusiveCookieToken(secret: string): Promise<string> {
     .join('');
 }
 
+async function resolveExclusiveAccessCode(env: Env): Promise<{ code: string; source: 'admin' | 'env' | 'none' }> {
+  try {
+    const row = await env.DB.prepare("SELECT access_code FROM exclusive_settings WHERE key = 'default'")
+      .first<{ access_code: string }>();
+    const dbCode = (row?.access_code ?? '').trim();
+    if (dbCode) return { code: dbCode, source: 'admin' };
+  } catch {
+    // table may not exist in older local test runs; fall back to env var
+  }
+  const envCode = (env.EXCLUSIVE_ACCESS_CODE ?? '').trim();
+  if (envCode) return { code: envCode, source: 'env' };
+  return { code: '', source: 'none' };
+}
+
 async function isExclusiveUnlocked(request: Request, env: Env): Promise<boolean> {
   // Allow authenticated Admin requests (Bearer ADMIN_API_TOKEN) for admin preview/management
   const adminToken = (env.ADMIN_API_TOKEN ?? '').trim();
@@ -4965,7 +4979,7 @@ async function isExclusiveUnlocked(request: Request, env: Env): Promise<boolean>
     if (bearer && timingSafeEqual(bearer, adminToken)) return true;
   }
 
-  const secret = (env.EXCLUSIVE_ACCESS_CODE ?? '').trim();
+  const { code: secret } = await resolveExclusiveAccessCode(env);
   if (!secret) return false;
 
   const cookies = parseCookieHeader(request.headers.get('Cookie') ?? '');
@@ -5034,7 +5048,7 @@ async function handleExclusiveStatus(request: Request, env: Env): Promise<Respon
 }
 
 async function handleExclusiveUnlock(request: Request, env: Env): Promise<Response> {
-  const expectedCode = (env.EXCLUSIVE_ACCESS_CODE ?? '').trim();
+  const { code: expectedCode } = await resolveExclusiveAccessCode(env);
   if (!expectedCode) {
     return jsonResponse(
       { detail: 'Private access is currently by concierge appointment only. Please request access via WhatsApp.' },
@@ -5069,6 +5083,58 @@ async function handleExclusiveUnlock(request: Request, env: Env): Promise<Respon
       'Set-Cookie': buildExclusiveSetCookie(request, token, 60 * 60 * 24),
     },
   );
+}
+
+async function handleAdminExclusiveSettings(request: Request, env: Env): Promise<Response> {
+  if (request.method === 'GET') {
+    const resolved = await resolveExclusiveAccessCode(env);
+    const row = await env.DB.prepare("SELECT access_code, updated_at FROM exclusive_settings WHERE key = 'default'")
+      .first<{ access_code: string; updated_at: string }>();
+    return jsonResponse(
+      {
+        configured: Boolean(resolved.code),
+        source: resolved.source,
+        has_admin_override: Boolean((row?.access_code ?? '').trim()),
+        updated_at: row?.updated_at ?? '',
+      },
+      200,
+      request,
+      env,
+      { 'Cache-Control': 'no-store' },
+    );
+  }
+
+  if (request.method === 'PUT' || request.method === 'PATCH') {
+    const payload = await parseJsonBody<Record<string, unknown>>(request);
+    if (!payload) return jsonResponse({ detail: 'Invalid payload.' }, 400, request, env);
+    const nextCode = typeof payload.access_code === 'string' ? payload.access_code.trim().slice(0, 80) : '';
+    if (nextCode && nextCode.length < 4) {
+      return jsonResponse({ detail: 'Invitation code must be at least 4 characters (or empty to use environment secret).' }, 400, request, env);
+    }
+    await env.DB.prepare(
+      `INSERT INTO exclusive_settings (key, access_code, updated_at)
+       VALUES ('default', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+       ON CONFLICT(key) DO UPDATE SET
+         access_code = excluded.access_code,
+         updated_at = excluded.updated_at`,
+    )
+      .bind(nextCode)
+      .run();
+    const resolved = await resolveExclusiveAccessCode(env);
+    return jsonResponse(
+      {
+        ok: true,
+        configured: Boolean(resolved.code),
+        source: resolved.source,
+        has_admin_override: Boolean(nextCode),
+      },
+      200,
+      request,
+      env,
+    );
+  }
+
+  return jsonResponse({ detail: 'Method not allowed.' }, 405, request, env);
 }
 
 async function handleExclusiveLock(request: Request, env: Env): Promise<Response> {
@@ -5916,6 +5982,9 @@ export default {
       if (contactMatch) return handleAdminContacts(request, env, contactMatch[1]);
       if (pathname === '/api/v1/admin/tracking-settings' || pathname === '/api/v1/admin/tracking-settings/') {
         return handleAdminTrackingSettings(request, env);
+      }
+      if (pathname === '/api/v1/admin/exclusive-settings' || pathname === '/api/v1/admin/exclusive-settings/') {
+        return handleAdminExclusiveSettings(request, env);
       }
       if (pathname === '/api/v1/admin/brand' || pathname === '/api/v1/admin/brand/') {
         if (request.method === 'GET') return handleGetBrand(request, env, true);
